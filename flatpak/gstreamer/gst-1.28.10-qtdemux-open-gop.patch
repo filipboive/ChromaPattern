@@ -1,0 +1,52 @@
+--- a/subprojects/gst-plugins-good/gst/isomp4/qtdemux.c
++++ b/subprojects/gst-plugins-good/gst/isomp4/qtdemux.c
+@@ -1069,6 +1069,24 @@
+   }
+ }
+
++/* In an open GOP the sample at the requested time may follow a sync
++ * sample in decode order but precede it in presentation order. Such a
++ * leading picture can still need references from the previous GOP. */
++static guint32
++gst_qtdemux_find_previous_keyframe (GstQTDemux * qtdemux, QtDemuxStream * str,
++    guint32 index, GstClockTime media_time)
++{
++  guint32 key = gst_qtdemux_find_keyframe (qtdemux, str, index, FALSE);
++
++  if (str->subtype == FOURCC_vide && !str->all_keyframe) {
++    while (key > 0 && key < str->n_samples &&
++        QTSAMPLE_PTS_NO_CSLG (str, &str->samples[key]) > media_time)
++      key = gst_qtdemux_find_keyframe (qtdemux, str, key - 1, FALSE);
++  }
++
++  return key;
++}
++
+ /* find the segment for @target_global_pts for @stream
+  *
+  * Returns the index of the segment containing @global_pts.
+@@ -1206,7 +1224,11 @@
+
+     if (!empty_segment) {
+       /* find previous or next keyframe */
+-      kindex = gst_qtdemux_find_keyframe (qtdemux, str, index, next);
++      if (next)
++        kindex = gst_qtdemux_find_keyframe (qtdemux, str, index, TRUE);
++      else
++        kindex = gst_qtdemux_find_previous_keyframe (qtdemux, str, index,
++            media_start);
+
+       /* if looking for next one, we will settle for one before if none found after */
+       if (next && kindex == -1)
+@@ -5843,7 +5865,10 @@
+   }
+
+   /* find keyframe of the target index */
+-  kf_index = gst_qtdemux_find_keyframe (qtdemux, stream, index, FALSE);
++  if (qtdemux->segment.rate >= 0)
++    kf_index = gst_qtdemux_find_previous_keyframe (qtdemux, stream, index, start);
++  else
++    kf_index = gst_qtdemux_find_keyframe (qtdemux, stream, index, FALSE);
+
+   /* go back two frames to provide lead-in for non-raw audio decoders */
+   if (stream->subtype == FOURCC_soun && !stream->need_clip) {

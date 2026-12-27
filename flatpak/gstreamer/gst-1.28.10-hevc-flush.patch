@@ -1,0 +1,12 @@
+--- a/subprojects/gst-plugins-bad/gst-libs/gst/codecs/gsth265decoder.c
++++ b/subprojects/gst-plugins-bad/gst-libs/gst/codecs/gsth265decoder.c
+@@ -1340,6 +1340,9 @@
+   GstH265Decoder *self = GST_H265_DECODER (decoder);
+
+   gst_h265_decoder_clear_dpb (self, TRUE);
++  /* A CRA at the new entry point has no preceding reference pictures.
++   * Apply the same NoRaslOutputFlag rule as at decoder startup. */
++  self->priv->new_bitstream = TRUE;
+
+   return TRUE;
+ }

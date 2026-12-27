@@ -1,0 +1,158 @@
+--- a/subprojects/gst-plugins-base/gst/playback/gsturidecodebin3.c
++++ b/subprojects/gst-plugins-base/gst/playback/gsturidecodebin3.c
+@@ -99,6 +99,10 @@
+   /* Whether about-to-finish should be posted once this play item becomes the
+    * current input item */
+   gboolean pending_about_to_finish;
++
++  /* TRUE from the moment decodebin3 knows the streams of the main item until
++   * the sub_item activation requested then was carried out */
++  gboolean pending_sub_item;
+ };
+
+ /* The actual "source" component of a "play item"
+@@ -976,7 +980,6 @@
+ static void
+ link_src_pad_to_db3 (GstURIDecodeBin3 * uridecodebin, GstSourcePad * spad)
+ {
+-  GstSourceHandler *handler = spad->handler;
+   GstPad *sinkpad = NULL;
+
+   sinkpad = gst_element_request_pad_simple (uridecodebin->decodebin, "sink_%u");
+@@ -1000,42 +1003,47 @@
+   }
+
+   spad->db3_sink_pad = sinkpad;
++}
+
+-  /* Activate sub_item after the main source activation was finished */
+-  if (handler->is_main_source && handler->play_item->sub_item
+-      && !handler->play_item->sub_item->handler) {
+-    GstStateChangeReturn ret;
+-
+-    /* Temporarily release play items lock to avoid deadlock if activating the
+-     * source item causes a message that calls back into our message handler */
+-    PLAY_ITEMS_UNLOCK (uridecodebin);
++/* Activates the sub_item of the current input item.
++ *
++ * This needs the state lock. It is called from its own thread because the
++ * streaming threads can't wait for that lock: a state change to READY holds it
++ * until those threads have stopped. */
++static void
++activate_input_sub_item (GstObject * object, gpointer user_data)
++{
++  GstURIDecodeBin3 *uridecodebin = (GstURIDecodeBin3 *) object;
++  GstPlayItem *item;
+
+-    /* The state lock is taken to ensure we can atomically change the
+-     * urisourcebin back to NULL in case of failures */
+-    GST_STATE_LOCK (uridecodebin);
+-    handler->play_item->sub_item->handler =
+-        new_source_handler (uridecodebin, handler->play_item, FALSE);
+-    ret = activate_source_item (handler->play_item->sub_item);
+-    if (ret == GST_STATE_CHANGE_FAILURE) {
+-      free_source_handler (uridecodebin, handler->play_item->sub_item->handler,
+-          FALSE);
+-      handler->play_item->sub_item->handler = NULL;
+-      GST_STATE_UNLOCK (uridecodebin);
++  /* The state lock is taken to ensure we can atomically change the
++   * urisourcebin back to NULL in case of failures */
++  GST_STATE_LOCK (uridecodebin);
++  PLAY_ITEMS_LOCK (uridecodebin);
++  item = uridecodebin->input_item;
++  /* Everything might have been stopped, or even restarted, in the meantime */
++  if (!g_atomic_int_get (&uridecodebin->shutdown) && item
++      && item->pending_sub_item) {
++    item->pending_sub_item = FALSE;
++    if (item->sub_item && !item->sub_item->handler) {
++      GstSourceItem *sub_item = item->sub_item;
++
++      GST_DEBUG_OBJECT (uridecodebin, "Activating subtitle item");
++      sub_item->handler = new_source_handler (uridecodebin, item, FALSE);
++      /* Temporarily release play items lock to avoid deadlock if activating the
++       * source item causes a message that calls back into our message handler */
++      PLAY_ITEMS_UNLOCK (uridecodebin);
++      if (activate_source_item (sub_item) == GST_STATE_CHANGE_FAILURE) {
++        GST_ERROR_OBJECT (uridecodebin,
++            "failed to activate subtitle playback item");
++        free_source_handler (uridecodebin, sub_item->handler, FALSE);
++        sub_item->handler = NULL;
++      }
+       PLAY_ITEMS_LOCK (uridecodebin);
+-      goto sub_item_activation_failed;
+     }
+-    GST_STATE_UNLOCK (uridecodebin);
+-    PLAY_ITEMS_LOCK (uridecodebin);
+-  }
+-
+-  return;
+-
+-sub_item_activation_failed:
+-  {
+-    GST_ERROR_OBJECT (uridecodebin,
+-        "failed to activate subtitle playback item");
+-    return;
+   }
++  PLAY_ITEMS_UNLOCK (uridecodebin);
++  GST_STATE_UNLOCK (uridecodebin);
+ }
+
+ static GList *
+@@ -2051,6 +2059,7 @@
+ {
+   GstStateChangeReturn ret;
+   GstURIDecodeBin3 *uridecodebin = (GstURIDecodeBin3 *) element;
++  GstSourceHandler *sub_handler = NULL;
+
+   switch (transition) {
+     case GST_STATE_CHANGE_NULL_TO_READY:
+@@ -2058,6 +2067,18 @@
+       break;
+     case GST_STATE_CHANGE_READY_TO_PAUSED:
+       g_atomic_int_set (&uridecodebin->shutdown, 0);
++      /* A subtitle source left from the previous run would start together with
++       * the main source. It has to wait for the main streams, see
++       * gst_uri_decode_bin3_handle_message() */
++      PLAY_ITEMS_LOCK (uridecodebin);
++      uridecodebin->input_item->pending_sub_item = FALSE;
++      if (uridecodebin->input_item->sub_item) {
++        sub_handler = uridecodebin->input_item->sub_item->handler;
++        uridecodebin->input_item->sub_item->handler = NULL;
++      }
++      PLAY_ITEMS_UNLOCK (uridecodebin);
++      if (sub_handler)
++        free_source_handler (uridecodebin, sub_handler, FALSE);
+       ret = activate_play_item (uridecodebin->input_item);
+       current_updated (uridecodebin);
+       if (ret == GST_STATE_CHANGE_FAILURE)
+@@ -2225,6 +2246,7 @@
+     case GST_MESSAGE_STREAM_COLLECTION:
+     {
+       GstSourceHandler *handler;
++      gboolean activate_sub_item = FALSE;
+       GST_DEBUG_OBJECT (uridecodebin, "Handle stream collection");
+       PLAY_ITEMS_LOCK (uridecodebin);
+       /* Find the matching handler (if any) */
+@@ -2247,8 +2269,22 @@
+           gst_message_unref (msg);
+           msg = NULL;
+         }
++      } else if (msg->src == (GstObject *) uridecodebin->decodebin) {
++        GstPlayItem *item = uridecodebin->input_item;
++
++        /* decodebin3 now knows the main streams and the sub_item can be
++         * activated. If the subtitles came first they would be taken for the
++         * whole collection, which playsink refuses without any video. */
++        if (item && item->sub_item && !item->sub_item->handler
++            && !item->pending_sub_item) {
++          item->pending_sub_item = TRUE;
++          activate_sub_item = TRUE;
++        }
+       }
+       PLAY_ITEMS_UNLOCK (uridecodebin);
++      if (activate_sub_item)
++        gst_object_call_async ((GstObject *) uridecodebin,
++            activate_input_sub_item, NULL);
+       break;
+     }
+     case GST_MESSAGE_STREAMS_SELECTED:

@@ -1,0 +1,29 @@
+--- a/subprojects/gst-plugins-good/gst/avi/gstavidemux.c
++++ b/subprojects/gst-plugins-good/gst/avi/gstavidemux.c
+@@ -5328,6 +5328,26 @@
+       goto next;
+     }
+
++    /* Empty video chunks repeat the preceding picture. Include their
++     * duration in the buffer we actually send. Decoders reconstructing
++     * missing PTS from duration otherwise fall behind and can drop all
++     * preroll frames while waiting for the seek target. */
++    if (stream->strh->type == GST_RIFF_FCC_vids) {
++      guint next = stream->current_entry + 1;
++
++      /* Only nonempty entries look ahead. Leave the stream cursor and
++       * current_ts_end alone so other streams stay interleaved. */
++      while (next < stream->idx_n && stream->index[next].size == 0)
++        next++;
++      if (next > stream->current_entry + 1 && stream->strh->rate != 0) {
++        GstClockTime end =
++            avi_stream_convert_frames_to_time_unchecked (stream, next);
++
++        if (GST_CLOCK_TIME_IS_VALID (end) && end > timestamp)
++          duration = end - timestamp;
++      }
++    }
++
+     if (avi->segment.rate > 0.0) {
+       /* only check this for forwards playback for now */
+       if (keyframe && GST_CLOCK_TIME_IS_VALID (avi->segment.stop)

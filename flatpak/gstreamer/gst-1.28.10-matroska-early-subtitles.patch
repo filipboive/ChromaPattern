@@ -1,0 +1,259 @@
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
+@@ -216,6 +216,7 @@
+ 
+   gst_matroska_read_common_finalize (&demux->common);
+   gst_flow_combiner_free (demux->flowcombiner);
++  g_array_free (demux->early_subs, TRUE);
+   G_OBJECT_CLASS (parent_class)->finalize (object);
+ }
+ 
+@@ -295,6 +296,8 @@
+   /* init defaults for common read context */
+   gst_matroska_read_common_init (&demux->common);
+ 
++  demux->early_subs = g_array_new (FALSE, FALSE, sizeof (GstMatroskaIndex));
++
+   /* property defaults */
+   demux->max_gap_time = DEFAULT_MAX_GAP_TIME;
+   demux->max_backtrack_distance = DEFAULT_MAX_BACKTRACK_DISTANCE;
+@@ -367,6 +370,7 @@
+ 
+   demux->seek_index = NULL;
+   demux->seek_entry = 0;
++  g_array_set_size (demux->early_subs, 0);
+ 
+   if (demux->new_segment) {
+     gst_event_unref (demux->new_segment);
+@@ -3025,6 +3029,59 @@
+   return entry;
+ }
+ 
++/* A subtitle that began before the cluster where a seek starts reading can
++ * still be due at its target. The index says where it is, so that a few small
++ * reads suffice. These limits are for damaged files. The tracks share the
++ * first one equally, since a typeset sign can have thousands of lines. */
++#define MAX_EARLY_SUBS 16384
++#define MAX_EARLY_SUBS_SIZE (16 * 1024 * 1024)
++
++static gint
++gst_matroska_index_compare_offset (const GstMatroskaIndex * i1,
++    const GstMatroskaIndex * i2)
++{
++  if (i1->pos != i2->pos)
++    return i1->pos < i2->pos ? -1 : 1;
++  return i1->offset < i2->offset ? -1 : i1->offset > i2->offset;
++}
++
++static void
++gst_matroska_demux_find_early_subs (GstMatroskaDemux * demux,
++    const GstMatroskaIndex * entry)
++{
++  GstClockTime target = demux->common.segment.start;
++  guint limit = MAX_EARLY_SUBS / MAX (demux->num_t_streams, 1);
++  guint i, n;
++
++  for (i = 0; i < demux->common.src->len; i++) {
++    GstMatroskaTrackContext *stream = g_ptr_array_index (demux->common.src, i);
++    guint first = demux->early_subs->len;
++    gboolean latest = TRUE;
++
++    if (stream->type != GST_MATROSKA_TRACK_TYPE_SUBTITLE
++        || !stream->index_table)
++      continue;
++
++    for (n = stream->index_table->len; n > 0; n--) {
++      GstMatroskaIndex *sub =
++          &g_array_index (stream->index_table, GstMatroskaIndex, n - 1);
++
++      if (sub->time > target)
++        continue;
++      /* Without a duration only the latest one can still be due. Those stored
++       * after the entry are read anyway. */
++      if ((sub->duration ? sub->time + sub->duration > target : latest)
++          && sub->relative && sub->time >= demux->stream_start_time
++          && gst_matroska_index_compare_offset (sub, entry) < 0
++          && demux->early_subs->len - first < limit)
++        g_array_append_val (demux->early_subs, *sub);
++      latest = FALSE;
++    }
++  }
++  g_array_sort (demux->early_subs,
++      (GCompareFunc) gst_matroska_index_compare_offset);
++}
++
+ static gboolean
+ gst_matroska_demux_handle_seek_event (GstMatroskaDemux * demux,
+     GstPad * pad, GstEvent * event)
+@@ -3297,6 +3354,12 @@
+   if (!gst_matroska_demux_move_to_entry (demux, entry, TRUE, update))
+     goto seek_error;
+ 
++  if (update) {
++    g_array_set_size (demux->early_subs, 0);
++    if (!keyunit && seeksegment.rate > 0.0)
++      gst_matroska_demux_find_early_subs (demux, entry);
++  }
++
+   /* notify start of new segment */
+   if (demux->common.segment.flags & GST_SEEK_FLAG_SEGMENT) {
+     GstMessage *msg;
+@@ -4764,6 +4827,11 @@
+ 
+         stream = g_ptr_array_index (demux->common.src, stream_num);
+ 
++        if (demux->early_sub && demux->early_sub->track != num) {
++          GST_DEBUG_OBJECT (demux, "Index entry points to another track");
++          goto done;
++        }
++
+         /* time (relative to cluster time) */
+         time = ((gint16) GST_READ_UINT16_BE (data));
+         data += 2;
+@@ -4961,6 +5029,8 @@
+               gst_util_guint64_to_gdouble ((cluster_time + time) *
+               demux->common.time_scale) * stream->timecodescale;
+       }
++    } else if (demux->early_sub) {
++      lace_time = demux->early_sub->time;
+     } else {
+       lace_time = GST_CLOCK_TIME_NONE;
+     }
+@@ -6305,6 +6375,64 @@
+   }
+ }
+ 
++/* An entry that doesn't lead to its subtitle is skipped */
++static GstFlowReturn
++gst_matroska_demux_push_early_subs (GstMatroskaDemux * demux)
++{
++  guint64 resume = demux->common.offset, budget = MAX_EARLY_SUBS_SIZE;
++  guint64 cluster = G_MAXUINT64, children = 0;
++  GstFlowReturn ret = GST_FLOW_OK;
++  guint i;
++
++  for (i = 0; i < demux->early_subs->len && ret == GST_FLOW_OK; i++) {
++    GstMatroskaIndex *sub =
++        &g_array_index (demux->early_subs, GstMatroskaIndex, i);
++    GstEbmlRead ebml = { 0, };
++    guint64 length;
++    guint32 id;
++    guint needed;
++
++    if (i > 0 && gst_matroska_index_compare_offset (sub - 1, sub) == 0)
++      continue;
++
++    /* The offset counts from the first child of the cluster */
++    if (sub->pos != cluster) {
++      demux->common.offset = demux->common.ebml_segment_start + sub->pos;
++      if (gst_matroska_read_common_peek_id_length_pull (&demux->common,
++              GST_ELEMENT_CAST (demux), &id, &length, &needed) != GST_FLOW_OK
++          || id != GST_MATROSKA_ID_CLUSTER)
++        continue;
++      cluster = sub->pos;
++      children = demux->common.offset + needed;
++    }
++    demux->common.offset = children + sub->offset;
++    if (gst_matroska_read_common_peek_id_length_pull (&demux->common,
++            GST_ELEMENT_CAST (demux), &id, &length, &needed) != GST_FLOW_OK
++        || (id != GST_MATROSKA_ID_BLOCKGROUP
++            && id != GST_MATROSKA_ID_SIMPLEBLOCK)
++        || length > budget)
++      continue;
++    budget -= length;
++    if (gst_matroska_demux_take (demux, needed + length, &ebml) != GST_FLOW_OK)
++      continue;
++
++    GST_DEBUG_OBJECT (demux, "Subtitle from %" GST_TIME_FORMAT " is still due",
++        GST_TIME_ARGS (sub->time));
++    demux->early_sub = sub;
++    if (id == GST_MATROSKA_ID_SIMPLEBLOCK
++        || gst_ebml_read_master (&ebml, &id) == GST_FLOW_OK)
++      ret = gst_matroska_demux_parse_blockgroup_or_simpleblock (demux, &ebml,
++          GST_CLOCK_TIME_NONE, demux->common.offset,
++          id == GST_MATROSKA_ID_SIMPLEBLOCK);
++    demux->early_sub = NULL;
++    gst_ebml_read_clear (&ebml);
++  }
++
++  g_array_set_size (demux->early_subs, 0);
++  demux->common.offset = resume;
++  return ret;
++}
++
+ static void
+ gst_matroska_demux_loop (GstPad * pad)
+ {
+@@ -6321,6 +6449,13 @@
+       demux->new_segment = NULL;
+       gst_matroska_demux_send_tags (demux);
+     }
++    if (G_UNLIKELY (demux->early_subs->len > 0 && !demux->need_segment)) {
++      ret = gst_matroska_demux_push_early_subs (demux);
++      if (ret == GST_FLOW_EOS)
++        goto eos;
++      if (ret != GST_FLOW_OK)
++        goto pause;
++    }
+   }
+ 
+   ret = gst_matroska_read_common_peek_id_length_pull (&demux->common,
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-demux.h
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-demux.h
+@@ -119,6 +119,10 @@
+   GArray                  *seek_index;
+   gint                     seek_entry;
+ 
++  /* subtitles to fetch after a seek, and the one being read */
++  GArray                  *early_subs;
++  const GstMatroskaIndex  *early_sub;
++
+   gboolean                 seen_cluster_prevsize;  /* We track this because the
+                                                     * first cluster won't have
+                                                     * this set, so we can't just
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-ids.h
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-ids.h
+@@ -217,6 +217,7 @@
+ #define GST_MATROSKA_ID_CUECLUSTERPOSITION         0xF1
+ #define GST_MATROSKA_ID_CUEBLOCKNUMBER             0x5378
+ #define GST_MATROSKA_ID_CUERELATIVEPOSITION        0xF0
++#define GST_MATROSKA_ID_CUEDURATION                0xB2
+ /* semi-draft */
+ #define GST_MATROSKA_ID_CUECODECSTATE              0xEA
+ /* semi-draft */
+@@ -710,6 +711,7 @@
+ typedef struct _GstMatroskaIndex {
+   guint64        pos;      /* of the corresponding *cluster*! */
+   GstClockTime   time;     /* in nanoseconds */
++  GstClockTime   duration; /* in nanoseconds, 0 if unknown */
+   union {
+     guint32      block;    /* number of the block in the cluster */
+     guint32      offset;   /* relative offset from start of cluster */
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-read-common.c
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-read-common.c
+@@ -1640,6 +1640,7 @@
+   idx.pos = (guint64) - 1;
+   idx.track = 0;
+   idx.time = GST_CLOCK_TIME_NONE;
++  idx.duration = 0;
+   idx.block = 1;
+   idx.relative = FALSE;
+ 
+@@ -1741,6 +1742,17 @@
+         break;
+       }
+ 
++      case GST_MATROSKA_ID_CUEDURATION:
++      {
++        guint64 num;
++
++        if ((ret = gst_ebml_read_uint (ebml, &id, &num)) == GST_FLOW_OK)
++          idx.duration =
++              gst_util_uint64_scale (MIN (num, G_MAXUINT32),
++              common->time_scale, 1);
++        break;
++      }
++
+       default:
+         ret = gst_matroska_read_common_parse_skip (common, ebml,
+             "CueTrackPositions", id);

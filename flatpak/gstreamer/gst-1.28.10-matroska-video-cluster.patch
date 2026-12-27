@@ -1,0 +1,280 @@
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
+@@ -2478,7 +2478,8 @@
+   return ret;
+ }
+
+-/* Three states to express: starts with I-frame, starts with delta, don't know */
++/* Three states to express: starts with I-frame, starts with delta (or has
++ * no video at all), don't know */
+ typedef enum
+ {
+   CLUSTER_STATUS_NONE = 0,
+@@ -2509,34 +2510,26 @@
+   return "???";
+ }
+
+-/* Skip ebml-coded number:
+- *  1xxx.. = 1 byte
+- *  01xx.. = 2 bytes
+- *  001x.. = 3 bytes, etc.
+- */
+-static gboolean
+-bit_reader_skip_ebml_num (GstBitReader * br)
+-{
+-  guint8 i, v = 0;
+-
+-  if (!gst_bit_reader_peek_bits_uint8 (br, &v, 8))
+-    return FALSE;
+-
+-  for (i = 0; i < 8; i++) {
+-    if ((v & (0x80 >> i)) != 0)
+-      break;
+-  }
+-  return gst_bit_reader_skip (br, (i + 1) * 8);
+-}
++static gint gst_matroska_ebmlnum_uint (guint8 * data, guint size, guint64 * num);
+
+-/* Don't probe more than that many bytes into the cluster for keyframe info
+- * (random value, mostly for sanity checking) */
++/* Bound the initial metadata scan separately from the block prefix. */
+ #define MAX_CLUSTER_INFO_PROBE_LENGTH 256
++/* Run of interleaved audio and subtitles before the first video block. Only
++ * headers are inspected, but each block that leaves the pull cache costs
++ * another 64 KiB read, so limit the distance as well as the count. */
++#define MAX_CLUSTER_BLOCK_PREFIX (512 * 1024)
++#define MAX_CLUSTER_BLOCKS 64
++/* Limits for scanning back over clusters, in total and without getting any
++ * earlier. Clusters may hold a single picture or audio packet. */
++#define MAX_BACKTRACK_CLUSTERS 4096
++#define MAX_BACKTRACK_STALLED 128
+
+ static gboolean
+ gst_matroska_demux_peek_cluster_info (GstMatroskaDemux * demux,
+     ClusterInfo * cluster, guint64 offset)
+ {
++  guint blocks = 0;
++
+   demux->common.offset = offset;
+   demux->cluster_time = GST_CLOCK_TIME_NONE;
+
+@@ -2564,49 +2557,77 @@
+         length, needed);
+
+     /* Reached start of next cluster without finding data, stop processing */
+-    if (id == GST_MATROSKA_ID_CLUSTER && cluster->offset != offset)
++    if (id == GST_MATROSKA_ID_CLUSTER && demux->common.offset != offset) {
++      if (blocks)
++        cluster->status = CLUSTER_STATUS_STARTS_WITH_DELTAUNIT;
++      break;
++    }
++
++    /* Never parse arbitrary elements after skipping a block payload. */
++    if (blocks && id != GST_MATROSKA_ID_SIMPLEBLOCK
++        && id != GST_MATROSKA_ID_BLOCKGROUP)
+       break;
+
+     /* Not going to parse into these for now, stop processing */
+-    if (id == GST_MATROSKA_ID_ENCRYPTEDBLOCK
+-        || id == GST_MATROSKA_ID_BLOCKGROUP || id == GST_MATROSKA_ID_BLOCK)
++    if (id == GST_MATROSKA_ID_ENCRYPTEDBLOCK || id == GST_MATROSKA_ID_BLOCK)
+       break;
+
+-    /* SimpleBlock: peek at headers to check if it's a keyframe */
+-    if (id == GST_MATROSKA_ID_SIMPLEBLOCK) {
+-      GstBitReader br;
+-      guint8 *d, hdr_len, v = 0;
+-
+-      GST_DEBUG_OBJECT (demux, "SimpleBlock found");
+-
+-      /* SimpleBlock header is max. 21 bytes */
+-      hdr_len = MIN (21, length);
+-
++    /* SimpleBlock: peek at headers to check if it's a keyframe.
++     * BlockGroup: peek at headers to skip it if it isn't video. */
++    if (id == GST_MATROSKA_ID_SIMPLEBLOCK || id == GST_MATROSKA_ID_BLOCKGROUP) {
++      guint64 num, pos = demux->common.offset - offset;
++      guint8 *d;
++      guint hdr_len;
++      gint n, index;
++      GstMatroskaTrackContext *stream;
++
++      /* Prefix, then up to eight bytes of track number, two of timestamp
++       * and one of flags. In a group the ID and up to eight bytes of length
++       * of its Block come first. The element length excludes the prefix. */
++      if (length < 4 || length == G_MAXUINT64 ||
++          (cluster->size && pos + needed + length > cluster->size))
++        break;
++      hdr_len = MIN (20, length);
+       flow = gst_matroska_read_common_peek_bytes (&demux->common,
+-          demux->common.offset, hdr_len, NULL, &d);
+-
++          demux->common.offset, needed + hdr_len, NULL, &d);
+       if (flow != GST_FLOW_OK)
+         break;
+
+-      gst_bit_reader_init (&br, d, hdr_len);
+-
+-      /* skip prefix: ebml id (SimpleBlock) + element length */
+-      if (!gst_bit_reader_skip (&br, 8 * needed))
+-        break;
+-
+-      /* skip track number (ebml coded) */
+-      if (!bit_reader_skip_ebml_num (&br))
++      d += needed;
++      if (id == GST_MATROSKA_ID_BLOCKGROUP) {
++        if (d[0] != GST_MATROSKA_ID_BLOCK)
++          break;
++        n = gst_matroska_ebmlnum_uint (d + 1, hdr_len - 1, &num);
++        if (n <= 0)
++          break;
++        d += n + 1;
++        hdr_len -= n + 1;
++      }
++      n = gst_matroska_ebmlnum_uint (d, hdr_len, &num);
++      if (n <= 0 || (guint) n + 3 > hdr_len || !num || num > G_MAXUINT)
+         break;
+-
+-      /* skip Timecode */
+-      if (!gst_bit_reader_skip (&br, 16))
++      index = gst_matroska_read_common_stream_from_num (&demux->common, num);
++      if (index < 0)
+         break;
+-
+-      /* read flags */
+-      if (!gst_bit_reader_get_bits_uint8 (&br, &v, 8))
++      stream = g_ptr_array_index (demux->common.src, index);
++      if (stream->type != GST_MATROSKA_TRACK_TYPE_VIDEO) {
++        /* Only look past non-video when the video track is unambiguous. */
++        if (demux->num_v_streams != 1)
++          break;
++        if (cluster->size && pos + needed + length == cluster->size) {
++          cluster->status = CLUSTER_STATUS_STARTS_WITH_DELTAUNIT;
++          break;
++        }
++        if (++blocks >= MAX_CLUSTER_BLOCKS ||
++            pos + needed + length >= MAX_CLUSTER_BLOCK_PREFIX)
++          break;
++        demux->common.offset += needed + length;
++        continue;
++      }
++      /* The references that tell a delta unit follow the payload in a group */
++      if (id == GST_MATROSKA_ID_BLOCKGROUP)
+         break;
+-
+-      if ((v & 0x80) != 0)
++      if ((d[n + 2] & 0x80) != 0)
+         cluster->status = CLUSTER_STATUS_STARTS_WITH_KEYFRAME;
+       else
+         cluster->status = CLUSTER_STATUS_STARTS_WITH_DELTAUNIT;
+@@ -2641,7 +2662,8 @@
+             "bailing out", id);
+         goto out;
+     }
+-  } while (demux->common.offset - offset < MAX_CLUSTER_INFO_PROBE_LENGTH);
++  } while (blocks ||
++      demux->common.offset - offset < MAX_CLUSTER_INFO_PROBE_LENGTH);
+
+ out:
+
+@@ -2663,10 +2685,14 @@
+   GstClockTime stream_start_time = demux->stream_start_time;
+   guint64 first_cluster_offset = demux->first_cluster_offset;
+   gint64 off = *cluster_offset;
+-  ClusterInfo cluster = { 0, };
++  ClusterInfo cluster = { 0, }, unknown = { 0, };
++  /* The time limit alone cannot bound a run of tiny clusters with
++   * identical timestamps. */
++  GstClockTime earliest = GST_CLOCK_TIME_NONE;
++  guint remaining = MAX_BACKTRACK_CLUSTERS, stalled = 0;
+
+   GST_INFO_OBJECT (demux, "Checking if cluster starts with keyframe");
+-  while (off > first_cluster_offset) {
++  while (off > first_cluster_offset && remaining-- > 0) {
+     if (!gst_matroska_demux_peek_cluster_info (demux, &cluster, off)) {
+       GST_LOG_OBJECT (demux,
+           "Couldn't get info on cluster @ %" G_GUINT64_FORMAT, off);
+@@ -2680,30 +2706,39 @@
+       break;
+     }
+
+-    /* We only scan back if we *know* we landed on a cluster that
+-     * starts with a delta frame. */
+-    if (cluster.status != CLUSTER_STATUS_STARTS_WITH_DELTAUNIT) {
+-      GST_LOG_OBJECT (demux,
+-          "No delta frame at start of cluster @ %" G_GUINT64_FORMAT, off);
+-      break;
+-    }
++    /* Prefer a cluster that is known to start with a keyframe, but if there
++     * is none settle for the nearest one that could. */
++    if (cluster.status != CLUSTER_STATUS_STARTS_WITH_DELTAUNIT
++        && unknown.offset == 0)
++      unknown = cluster;
+
+-    GST_DEBUG_OBJECT (demux, "Cluster starts with delta frame, backtracking");
++    GST_DEBUG_OBJECT (demux, "Cluster starts with %s frame, backtracking",
++        cluster_status_get_nick (cluster.status));
+
+     /* Don't scan back more than this much in time from the cluster we
+      * originally landed on. This is mostly a sanity check in case a file
+      * always has keyframes in the middle of clusters and never at the
+      * beginning. Without this we would always scan back to the beginning
+-     * of the file in that case. */
++     * of the file in that case. With a picture per cluster and B-frames the
++     * previous cluster can also be slightly later. */
+     if (cluster.time != GST_CLOCK_TIME_NONE) {
+       GstClockTimeDiff distance = GST_CLOCK_DIFF (cluster.time, *cluster_time);
+
+-      if (distance < 0 || distance > demux->max_backtrack_distance * GST_SECOND) {
++      if (distance >
++          (GstClockTimeDiff) (demux->max_backtrack_distance * GST_SECOND)) {
+         GST_DEBUG_OBJECT (demux, "Haven't found cluster with keyframe within "
+             "%u secs of original seek target cluster, stopping",
+             demux->max_backtrack_distance);
+         break;
+       }
++
++      if (cluster.time < earliest) {
++        earliest = cluster.time;
++        stalled = 0;
++      } else if (++stalled >= MAX_BACKTRACK_STALLED) {
++        GST_DEBUG_OBJECT (demux, "Clusters are not getting earlier, stopping");
++        break;
++      }
+     }
+
+     /* If we have cluster prev_size we can skip back efficiently. If not,
+@@ -2717,7 +2752,7 @@
+           "for previous cluster instead then");
+
+       flow = gst_matroska_demux_search_cluster (demux, &off, FALSE);
+-      if (flow != GST_FLOW_OK) {
++      if (flow != GST_FLOW_OK || off >= (gint64) cluster.offset) {
+         GST_DEBUG_OBJECT (demux, "cluster search yielded flow %s, stopping",
+             gst_flow_get_name (flow));
+         break;
+@@ -2743,6 +2778,12 @@
+     return TRUE;
+   }
+
++  if (unknown.offset != 0 && unknown.offset != *cluster_offset) {
++    *cluster_offset = unknown.offset;
++    *cluster_time = unknown.time;
++    return TRUE;
++  }
++
+   return FALSE;
+ }
+
+@@ -2957,8 +2998,9 @@
+
+   /* If we have video and can easily backtrack, check if we landed on a cluster
+    * that starts with a keyframe - and if not backtrack until we find one that
+-   * does. */
+-  if (demux->have_nonintraonly_v_streams && demux->max_backtrack_distance > 0) {
++   * does. A duration probe needs the actual last cluster instead. */
++  if (GST_CLOCK_TIME_IS_VALID (time) && demux->have_nonintraonly_v_streams
++      && demux->max_backtrack_distance > 0) {
+     if (gst_matroska_demux_scan_back_for_keyframe_cluster (demux,
+             &cluster_offset, &cluster_time)) {
+       GST_INFO_OBJECT (demux, "Adjusted cluster to %" GST_TIME_FORMAT " @ "

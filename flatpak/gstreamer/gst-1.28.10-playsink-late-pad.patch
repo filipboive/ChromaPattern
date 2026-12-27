@@ -1,0 +1,17 @@
+--- a/subprojects/gst-plugins-base/gst/playback/gstplaysink.c
++++ b/subprojects/gst-plugins-base/gst/playback/gstplaysink.c
+@@ -4661,7 +4661,13 @@
+     gst_element_add_pad (GST_ELEMENT_CAST (playsink), res);
+ 
+     GST_PLAY_SINK_LOCK (playsink);
+-    if (block_id && *block_id == 0) {
++    if (block_id && playsink->stopping) {
++      /* Our other pads are already unblocked and deactivated, or about to be.
++       * A block here would keep the streaming thread, and with it the stream
++       * lock that upstream needs to stop. Leave the pad flushing. The next
++       * start activates and blocks it. */
++      activate = FALSE;
++    } else if (block_id && *block_id == 0) {
+       GstPad *blockpad =
+           GST_PAD_CAST (gst_proxy_pad_get_internal (GST_PROXY_PAD (res)));
+ 

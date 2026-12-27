@@ -1,0 +1,89 @@
+--- a/subprojects/gst-plugins-base/gst-libs/gst/video/gstvideodecoder.c
++++ b/subprojects/gst-plugins-base/gst-libs/gst/video/gstvideodecoder.c
+@@ -425,6 +425,9 @@
+   GstVideoCodecState *input_state;
+   GstVideoCodecState *output_state;     /* OBJECT_LOCK and STREAM_LOCK */
+   gboolean output_state_changed;
++  /* Frames in a row finished with a failed renegotiation, and since when */
++  guint renegotiation_failures;
++  gint64 renegotiation_failed_since;
+
+   /* QoS properties */
+   gboolean do_qos;
+@@ -2357,6 +2360,7 @@
+     priv->pending_events = NULL;
+
+     priv->error_count = 0;
++    priv->renegotiation_failures = 0;
+     priv->had_output_data = FALSE;
+     priv->had_input_data = FALSE;
+
+@@ -3446,6 +3450,44 @@
+   frame->input_buffer = *dest_buffer;
+ }
+
++/* A frame may outlast a failed renegotiation for this many frames and this
++ * long. Both must be exceeded: frames before the segment pass in a burst, and
++ * a single push can block while paused. */
++#define MAX_RENEGOTIATION_FAILURES 30
++#define MAX_RENEGOTIATION_FAILURE_TIME G_USEC_PER_SEC
++
++/* With stream lock, after a failed negotiation. While a branch is being added
++ * downstream an ALLOCATION query can fail although nothing changed about the
++ * output format. Frames from the previous pool still match the caps then, so
++ * they can be pushed while the pad stays marked for reconfiguration. */
++static gboolean
++gst_video_decoder_can_keep_pool (GstVideoDecoder * decoder)
++{
++  GstVideoDecoderPrivate *priv = decoder->priv;
++  GstStructure *config;
++  GstCaps *caps = NULL;
++  gboolean ret;
++
++  if (priv->output_state_changed || !priv->pool || !priv->output_state
++      || !priv->output_state->allocation_caps)
++    return FALSE;
++
++  /* New caps clear output_state_changed before their pool is negotiated */
++  config = gst_buffer_pool_get_config (priv->pool);
++  ret = gst_buffer_pool_config_get_params (config, &caps, NULL, NULL, NULL)
++      && caps && gst_caps_is_equal (caps, priv->output_state->allocation_caps);
++  gst_structure_free (config);
++  if (!ret)
++    return FALSE;
++
++  if (priv->renegotiation_failures++ == 0)
++    priv->renegotiation_failed_since = g_get_monotonic_time ();
++
++  return priv->renegotiation_failures <= MAX_RENEGOTIATION_FAILURES
++      || g_get_monotonic_time () - priv->renegotiation_failed_since <=
++      MAX_RENEGOTIATION_FAILURE_TIME;
++}
++
+ /**
+  * gst_video_decoder_finish_frame:
+  * @decoder: a #GstVideoDecoder
+@@ -3480,12 +3522,20 @@
+               && needs_reconfigure))) {
+     if (!gst_video_decoder_negotiate_unlocked (decoder)) {
+       gst_pad_mark_reconfigure (decoder->srcpad);
+-      if (GST_PAD_IS_FLUSHING (decoder->srcpad))
++      if (GST_PAD_IS_FLUSHING (decoder->srcpad)) {
+         ret = GST_FLOW_FLUSHING;
+-      else
++        goto done;
++      } else if (!gst_video_decoder_can_keep_pool (decoder)) {
+         ret = GST_FLOW_NOT_NEGOTIATED;
+-      goto done;
++        goto done;
++      }
++      GST_DEBUG_OBJECT (decoder,
++          "Failed to renegotiate, keeping the previous pool for now");
++    } else {
++      priv->renegotiation_failures = 0;
+     }
++  } else {
++    priv->renegotiation_failures = 0;
+   }
+
+   gst_video_decoder_prepare_finish_frame (decoder, frame, FALSE);

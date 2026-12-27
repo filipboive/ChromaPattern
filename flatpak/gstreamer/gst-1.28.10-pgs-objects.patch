@@ -1,0 +1,54 @@
+--- a/subprojects/gst-plugins-bad/gst/dvdspu/gstdvdspu.c
++++ b/subprojects/gst-plugins-bad/gst/dvdspu/gstdvdspu.c
+@@ -1010,5 +1010,5 @@
+         break;
+       case SPU_INPUT_TYPE_PGS:
+-        gstspu_pgs_render (dvdspu, &frame);
++        gstspu_pgs_render (dvdspu, rect_index, &frame);
+         break;
+       default:
+--- a/subprojects/gst-plugins-bad/gst/dvdspu/gstspu-pgs.h
++++ b/subprojects/gst-plugins-bad/gst/dvdspu/gstspu-pgs.h
+@@ -103,5 +103,5 @@
+ void gstspu_pgs_handle_new_buf (GstDVDSpu * dvdspu, GstClockTime event_ts, GstBuffer *buf);
+ gboolean gstspu_pgs_execute_event (GstDVDSpu *dvdspu);
+-void gstspu_pgs_render (GstDVDSpu *dvdspu, GstVideoFrame *window);
++void gstspu_pgs_render (GstDVDSpu *dvdspu, guint index, GstVideoFrame *window);
+ gboolean gstspu_pgs_handle_dvd_event (GstDVDSpu *dvdspu, GstEvent *event);
+ void gstspu_pgs_get_render_geometry (GstDVDSpu *dvdspu,
+--- a/subprojects/gst-plugins-bad/gst/dvdspu/gstspu-pgs.c
++++ b/subprojects/gst-plugins-bad/gst/dvdspu/gstspu-pgs.c
+@@ -206,6 +206,6 @@
+
+   /* window frame is located at (obj_x, obj_y) with size (obj_w, obj_h) */
+-  g_assert (obj_w <= win_w);
+-  g_assert (obj_h <= win_h);
++  if (G_UNLIKELY (obj_w > win_w || obj_h > win_h))
++    return;
+   min_x = obj_x = 0;
+   min_y = obj_y = 0;
+@@ -824,17 +824,15 @@
+
+ void
+-gstspu_pgs_render (GstDVDSpu * dvdspu, GstVideoFrame * window)
++gstspu_pgs_render (GstDVDSpu * dvdspu, guint index, GstVideoFrame * window)
+ {
+   SpuState *state = &dvdspu->spu_state;
+   PgsPresentationSegment *ps = &state->pgs.pres_seg;
+-  guint i;
+-
+-  if (ps->objects == NULL)
++  PgsCompositionObject *obj;
++
++  if (ps->objects == NULL || index >= ps->objects->len)
+     return;
+
+-  for (i = 0; i < ps->objects->len; i++) {
+-    PgsCompositionObject *cur =
+-        &g_array_index (ps->objects, PgsCompositionObject, i);
+-    pgs_composition_object_render (cur, state, window);
+-  }
++  /* The caller allocated this frame for just one composition object. */
++  obj = &g_array_index (ps->objects, PgsCompositionObject, index);
++  pgs_composition_object_render (obj, state, window);
+ }

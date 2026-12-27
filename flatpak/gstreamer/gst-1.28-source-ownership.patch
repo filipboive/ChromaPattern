@@ -1,0 +1,17 @@
+--- a/subprojects/gst-plugins-base/gst-libs/gst/video/gstvideodmabufpool.c
++++ b/subprojects/gst-plugins-base/gst-libs/gst/video/gstvideodmabufpool.c
+@@ -147,7 +147,5 @@
+       source->buffer, self);
+   GST_BUFFER_POOL_CLASS (gst_video_dmabuf_pool_parent_class)->release_buffer
+       (GST_BUFFER_POOL_CAST (self), source->buffer);
+-  g_source_unref (base);
+-
+   return G_SOURCE_REMOVE;
+ }
+@@ -323,5 +321,6 @@
+   if (source) {
+     g_assert (self->context);
+     g_source_attach ((GSource *) source, self->context);
++    g_source_unref ((GSource *) source);
+     return;
+   }

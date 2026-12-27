@@ -1,0 +1,32 @@
+[package]
+name = "showtime-rust"
+version = "1.5.1"
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.98"
+build = "build.rs"
+
+[[bin]]
+name = "showtime-rust"
+path = "src/main.rs"
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+async-channel = "2"
+gio = "0.22"
+glib = "0.22"
+libc = "0.2"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+gstreamer = "0.25"
+gstreamer-pbutils = { version = "0.25", features = ["v1_26"] }
+gstreamer-play = { version = "0.25", features = ["v1_26"] }
+gstreamer-video = "0.25"
+serde = { version = "1", features = ["derive"] }
+# The raw values keep history entries exactly as they were read.
+serde_json = { version = "1", features = ["raw_value"] }
+
+[build-dependencies]
+glib-build-tools = "0.22"
+
+[lib]
+path = "src/lib.rs"

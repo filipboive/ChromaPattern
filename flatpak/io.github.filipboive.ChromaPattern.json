@@ -1,0 +1,50 @@
+{
+  "id": "io.github.filipboive.ChromaPattern",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "command": "showtime-rust",
+  "finish-args": [
+    "--share=ipc",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--socket=wayland",
+    "--socket=pulseaudio",
+    "--talk-name=org.gtk.vfs.*",
+    "--filesystem=xdg-run/gvfsd"
+  ],
+  "modules": [
+    {
+      "name": "showtime-rust",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release --offline --locked --bin showtime-rust",
+        "install -Dm755 target/release/showtime-rust /app/bin/showtime-rust",
+        "install -Dm644 data/io.github.filipboive.ChromaPattern.desktop /app/share/applications/io.github.filipboive.ChromaPattern.desktop",
+        "install -Dm644 data/io.github.filipboive.ChromaPattern.service /app/share/dbus-1/services/io.github.filipboive.ChromaPattern.service",
+        "install -Dm644 data/io.github.filipboive.ChromaPattern.gschema.xml /app/share/glib-2.0/schemas/io.github.filipboive.ChromaPattern.gschema.xml",
+        "install -Dm644 data/io.github.filipboive.ChromaPattern.metainfo.xml /app/share/metainfo/io.github.filipboive.ChromaPattern.metainfo.xml",
+        "glib-compile-schemas /app/share/glib-2.0/schemas",
+        "bash tools/install-icons.sh /app/share"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "..",
+          "skip": [
+            "target",
+            ".flatpak-builder",
+            ".flatpak-build-*",
+            ".git"
+          ]
+        }
+      ]
+    }
+  ]
+}

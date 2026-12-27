@@ -1,0 +1,51 @@
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
+@@ -4418,20 +4418,23 @@
+   return GST_FLOW_OK;
+ }
+ 
+-/* @text must be null-terminated */
+ static gboolean
+ gst_matroska_demux_subtitle_chunk_has_tag (GstElement * element,
+-    const gchar * text)
++    const gchar * text, gsize size)
+ {
+-  gchar *tag;
++  const gchar *tag, *end;
+ 
+   g_return_val_if_fail (text != NULL, FALSE);
+ 
++  /* The text comes from a buffer, so it has no NUL terminator. What follows
++   * it can be the next element of the file or the end of the allocation. */
++  end = text + size;
++
+   /* yes, this might all lead to false positives ... */
+-  tag = (gchar *) text;
+-  while ((tag = strchr (tag, '<'))) {
++  tag = text;
++  while ((tag = memchr (tag, '<', end - tag))) {
+     tag++;
+-    if (*tag != '\0' && *(tag + 1) == '>') {
++    if (end - tag >= 2 && *(tag + 1) == '>') {
+       /* some common convenience ones */
+       /* maybe any character will do here ? */
+       switch (*tag) {
+@@ -4446,7 +4449,7 @@
+     }
+   }
+ 
+-  if (strstr (text, "<span"))
++  if (g_strstr_len (text, size, "<span"))
+     return TRUE;
+ 
+   return FALSE;
+@@ -4536,7 +4539,8 @@
+     /* caps claim markup text, so we need to escape text,
+      * except if text is already markup and then needs no further escaping */
+     sub_stream->seen_markup_tag = sub_stream->seen_markup_tag ||
+-        gst_matroska_demux_subtitle_chunk_has_tag (element, (gchar *) map.data);
++        gst_matroska_demux_subtitle_chunk_has_tag (element, (gchar *) map.data,
++        map.size);
+ 
+     if (!sub_stream->seen_markup_tag) {
+       utf8 = g_markup_escape_text ((gchar *) map.data, map.size);

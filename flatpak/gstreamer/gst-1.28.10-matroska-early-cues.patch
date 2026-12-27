@@ -1,0 +1,80 @@
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-demux.c
+@@ -3713,6 +3713,9 @@ gst_matroska_demux_parse_tracks (GstMatroskaDemux * demux, GstEbmlRead * ebml)
+   }
+   DEBUG_ELEMENT_STOP (demux, ebml, "Tracks", ret);
+ 
++  /* The index may have been parsed first */
++  gst_matroska_read_common_index_tracks (&demux->common);
++
+   demux->tracks_ebml_offset = ebml_offset;
+   GST_DEBUG_OBJECT (demux, "signaling no more pads");
+   gst_element_no_more_pads (GST_ELEMENT (demux));
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-read-common.c
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-read-common.c
+@@ -1886,7 +1886,6 @@ gst_matroska_read_common_parse_index (GstMatroskaReadCommon * common,
+ {
+   guint32 id;
+   GstFlowReturn ret = GST_FLOW_OK;
+-  guint i;
+ 
+   if (common->index)
+     g_array_unref (common->index);
+@@ -1920,6 +1919,30 @@ gst_matroska_read_common_parse_index (GstMatroskaReadCommon * common,
+   /* Sort index by time, smallest time first, for easier searching */
+   g_array_sort (common->index, (GCompareFunc) gst_matroska_index_compare);
+ 
++  common->index_parsed = TRUE;
++
++  /* sanity check; empty index normalizes to no index */
++  if (common->index->len == 0) {
++    g_array_unref (common->index);
++    common->index = NULL;
++  }
++
++  gst_matroska_read_common_index_tracks (common);
++
++  return ret;
++}
++
++/* The SeekHead may list Cues before Tracks, so call this after parsing either.
++ * Without its own array a video track would share the entries of subtitle
++ * tracks, and those can point past the keyframe that a seek needs. */
++void
++gst_matroska_read_common_index_tracks (GstMatroskaReadCommon * common)
++{
++  guint i;
++
++  if (common->index == NULL || common->src->len == 0)
++    return;
++
+   /* Now sort the track specific index entries into their own arrays */
+   for (i = 0; i < common->index->len; i++) {
+     GstMatroskaIndex *idx = &g_array_index (common->index, GstMatroskaIndex,
+@@ -1972,16 +1995,6 @@ gst_matroska_read_common_parse_index (GstMatroskaReadCommon * common,
+ 
+     g_array_append_vals (ctx->index_table, idx, 1);
+   }
+-
+-  common->index_parsed = TRUE;
+-
+-  /* sanity check; empty index normalizes to no index */
+-  if (common->index->len == 0) {
+-    g_array_unref (common->index);
+-    common->index = NULL;
+-  }
+-
+-  return ret;
+ }
+ 
+ GstFlowReturn
+--- a/subprojects/gst-plugins-good/gst/matroska/matroska-read-common.h
++++ b/subprojects/gst-plugins-good/gst/matroska/matroska-read-common.h
+@@ -135,6 +135,7 @@ GstMatroskaTrackContext * gst_matroska_read_common_get_seek_track (
+     GstMatroskaReadCommon * common, GstMatroskaTrackContext * track);
+ GstFlowReturn gst_matroska_read_common_parse_index (GstMatroskaReadCommon *
+     common, GstEbmlRead * ebml);
++void gst_matroska_read_common_index_tracks (GstMatroskaReadCommon * common);
+ GstFlowReturn gst_matroska_read_common_parse_info (GstMatroskaReadCommon *
+     common, GstElement * el, GstEbmlRead * ebml);
+ GstFlowReturn gst_matroska_read_common_parse_attachments (

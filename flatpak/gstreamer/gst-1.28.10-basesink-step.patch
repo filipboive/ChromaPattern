@@ -1,0 +1,52 @@
+--- a/subprojects/gstreamer/libs/gst/base/gstbasesink.c
++++ b/subprojects/gstreamer/libs/gst/base/gstbasesink.c
+@@ -2664,5 +2664,6 @@
+ static GstFlowReturn
+ gst_base_sink_do_sync (GstBaseSink * basesink,
+-    GstMiniObject * obj, gboolean * late, gboolean * step_end)
++    GstMiniObject * obj, gboolean * late, gboolean * step_end,
++    gboolean * skipped)
+ {
+   GstClockTimeDiff jitter = 0;
+@@ -2832,4 +2833,6 @@
+   {
+     GST_DEBUG_OBJECT (basesink, "skipped stepped object %p", obj);
++    if (skipped)
++      *skipped = TRUE;
+     *late = TRUE;
+     return GST_FLOW_OK;
+@@ -3310,5 +3313,5 @@
+
+   ret = gst_base_sink_do_sync (basesink, GST_MINI_OBJECT_CAST (event),
+-      &late, &step_end);
++      &late, &step_end, NULL);
+
+   return ret;
+@@ -3781,5 +3784,5 @@
+   GstSegment *segment;
+   GstBuffer *sync_buf;
+-  gboolean late, step_end, prepared = FALSE;
++  gboolean late, step_end, step_skipped, prepared = FALSE;
+
+   if (G_UNLIKELY (basesink->flushing))
+@@ -3927,14 +3930,17 @@
+   late = FALSE;
+   step_end = FALSE;
++  step_skipped = FALSE;
+
+   /* synchronize this object, non syncable objects return OK
+    * immediately. */
+   ret = gst_base_sink_do_sync (basesink, GST_MINI_OBJECT_CAST (sync_buf),
+-      &late, &step_end);
++      &late, &step_end, &step_skipped);
+   if (G_UNLIKELY (ret != GST_FLOW_OK))
+     goto sync_failed;
+
+-  /* Don't skip if prepare() was called on time */
+-  late = late && !prepared;
++  /* Preparing on time excuses clock lateness. A flushing STEP can also
++   * skip a prepared buffer when it releases a paused preroll. Do not render
++   * that buffer or set it as the last sample. */
++  late = late && (!prepared || step_skipped);
+
+   /* drop late buffers unconditionally, let's hope it's unlikely */

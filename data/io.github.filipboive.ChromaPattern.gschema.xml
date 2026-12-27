@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="io.github.filipboive.ChromaPattern.end-timestamp-types">
+    <value nick="Duration" value="0"/>
+    <value nick="Remaining" value="1"/>
+  </enum>
+  <schema id="io.github.filipboive.ChromaPattern.State" path="/io/github/filipboive/ChromaPattern/State/">
+    <key name="end-timestamp-type" enum="io.github.filipboive.ChromaPattern.end-timestamp-types">
+      <default>"Duration"</default>
+      <summary>What to show in the end timestamp position</summary>
+      <description>Show the total duration or time remaining.</description>
+    </key>
+    <key name="is-maximized" type="b"><default>false</default></key>
+    <key name="looping" type="b"><default>false</default></key>
+  </schema>
+</schemalist>
+

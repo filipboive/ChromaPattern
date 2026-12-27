@@ -1,0 +1,212 @@
+--- a/subprojects/gst-plugins-good/gst/isomp4/fourcc.h
++++ b/subprojects/gst-plugins-good/gst/isomp4/fourcc.h
+@@ -430,6 +430,7 @@
+
+ /* Chapters reference */
+ #define FOURCC_chap     GST_MAKE_FOURCC('c','h','a','p')
++#define FOURCC_chpl     GST_MAKE_FOURCC('c','h','p','l')
+
+ /* For Microsoft Wave formats embedded in quicktime, the FOURCC is
+    'm', 's', then the 16 bit wave codec id */
+--- a/subprojects/gst-plugins-good/gst/isomp4/qtdemux.c
++++ b/subprojects/gst-plugins-good/gst/isomp4/qtdemux.c
+@@ -85,6 +85,9 @@
+ /* max. size considered 'sane' for non-mdat atoms */
+ #define QTDEMUX_MAX_ATOM_SIZE (32*1024*1024)
+
++/* A chapter track can need a disk seek for each chapter */
++#define QTDEMUX_MAX_CHAPTERS 1000
++
+ /* if the sample index is larger than this, something is likely wrong */
+ #define QTDEMUX_MAX_SAMPLE_INDEX_SIZE (200*1024*1024)
+
+@@ -500,6 +503,7 @@
+
+   g_clear_object (&qtdemux->adapter);
+   gst_clear_tag_list (&qtdemux->tag_list);
++  gst_clear_mini_object ((GstMiniObject **) & qtdemux->toc);
+   g_clear_pointer (&qtdemux->flowcombiner, gst_flow_combiner_unref);
+
+   g_queue_clear_full (&qtdemux->protection_event_queue,
+@@ -824,6 +828,9 @@
+           qtdemux->tag_list);
+       gst_pad_push_event (stream->pad,
+           gst_event_new_tag (gst_tag_list_ref (qtdemux->tag_list)));
++      if (qtdemux->toc)
++        gst_pad_push_event (stream->pad,
++            gst_event_new_toc (qtdemux->toc, FALSE));
+       stream->send_global_tags = FALSE;
+     }
+   }
+@@ -2100,6 +2107,7 @@
+     qtdemux->duration = 0;
+     qtdemux->moof_offset = 0;
+     qtdemux->chapters_track_id = 0;
++    gst_clear_mini_object ((GstMiniObject **) & qtdemux->toc);
+     qtdemux->have_group_id = FALSE;
+     qtdemux->group_id = G_MAXUINT;
+
+@@ -17904,6 +17912,112 @@
+       GST_TAG_BITRATE, bitrate, NULL);
+ }
+
++/* Each chapter lasts until the next one starts, so its stop is left open. */
++static void
++qtdemux_append_chapter (GstToc * toc, guint n, GstClockTime start,
++    const guint8 * text, gsize size)
++{
++  gchar *uid = g_strdup_printf ("%u", n + 1);
++  GstTocEntry *entry = gst_toc_entry_new (GST_TOC_ENTRY_TYPE_CHAPTER, uid);
++  gchar *title = NULL;
++
++  gst_toc_entry_set_start_stop_times (entry, start, GST_CLOCK_TIME_NONE);
++  if (size > 0)
++    title = gst_tag_freeform_string_to_utf8 ((const gchar *) text, size, NULL);
++  if (title && *title)
++    gst_toc_entry_set_tags (entry,
++        gst_tag_list_new (GST_TAG_TITLE, title, NULL));
++  gst_toc_append_entry (toc, entry);
++  g_free (title);
++  g_free (uid);
++}
++
++/* The list that Nero introduced. It has room for 255 chapters. */
++static GstToc *
++qtdemux_parse_chapter_list (GNode * udta)
++{
++  GstByteReader chpl;
++  GstToc *toc;
++  guint8 version, count, size;
++  const guint8 *text;
++  guint64 start;
++  guint n;
++
++  if (!qtdemux_tree_get_child_by_type_full (udta, FOURCC_chpl, &chpl))
++    return NULL;
++
++  /* Four more bytes are reserved after the flags, except in version 0 */
++  if (!gst_byte_reader_get_uint8 (&chpl, &version)
++      || !gst_byte_reader_skip (&chpl, version ? 7 : 3)
++      || !gst_byte_reader_get_uint8 (&chpl, &count))
++    return NULL;
++
++  toc = gst_toc_new (GST_TOC_SCOPE_GLOBAL);
++  for (n = 0; n < count; n++) {
++    /* in units of 100 ns */
++    if (!gst_byte_reader_get_uint64_be (&chpl, &start)
++        || !gst_byte_reader_get_uint8 (&chpl, &size)
++        || !gst_byte_reader_get_data (&chpl, size, &text)
++        || start > G_MAXINT64 / 100)
++      break;
++    qtdemux_append_chapter (toc, n, start * 100, text, size);
++  }
++  if (n == 0)
++    gst_clear_mini_object ((GstMiniObject **) & toc);
++  return toc;
++}
++
++/* QuickTime has a text track instead, with a sample for each chapter. Reading
++ * the samples takes random access and can take a disk seek for each. */
++static GstToc *
++qtdemux_read_chapter_track (GstQTDemux * qtdemux, QtDemuxStream * stream)
++{
++  guint n_samples = MIN (stream->n_samples, QTDEMUX_MAX_CHAPTERS);
++  QtDemuxSegment *segment = NULL;
++  GstToc *toc;
++  guint i, n = 0;
++
++  if (!qtdemux->pullbased || qtdemux->fragmented || n_samples == 0
++      || !qtdemux_parse_samples (qtdemux, stream, n_samples - 1))
++    return NULL;
++
++  for (i = 0; i < stream->n_segments && !segment; i++) {
++    if (!QTSEGMENT_IS_EMPTY (&stream->segments[i]))
++      segment = &stream->segments[i];
++  }
++
++  toc = gst_toc_new (GST_TOC_SCOPE_GLOBAL);
++  for (i = 0; i < n_samples; i++) {
++    QtDemuxSample *sample = &stream->samples[i];
++    GstClockTime start = QTSAMPLE_PTS (stream, sample);
++    /* Styles can follow the text, which has up to 64 KB */
++    guint size = MIN (sample->size, 2 + G_MAXUINT16);
++    GstBuffer *buf = NULL;
++    GstMapInfo map;
++
++    /* An empty sample fills the time before the next chapter */
++    if (size <= 2)
++      continue;
++    if (gst_pad_pull_range (qtdemux->sinkpad, sample->offset, size, &buf)
++        != GST_FLOW_OK)
++      break;
++    if (segment) {
++      start += segment->time;
++      start -= MIN (start, segment->media_start);
++    }
++    if (gst_buffer_map (buf, &map, GST_MAP_READ)) {
++      if (map.size > 2 && GST_READ_UINT16_BE (map.data) > 0)
++        qtdemux_append_chapter (toc, n++, start, map.data + 2,
++            MIN (GST_READ_UINT16_BE (map.data), map.size - 2));
++      gst_buffer_unmap (buf, &map);
++    }
++    gst_buffer_unref (buf);
++  }
++  if (n == 0)
++    gst_clear_mini_object ((GstMiniObject **) & toc);
++  return toc;
++}
++
+ static GstFlowReturn
+ qtdemux_prepare_streams (GstQTDemux * qtdemux)
+ {
+@@ -17945,8 +18059,17 @@
+       continue;
+     } else if (stream->track_id == qtdemux->chapters_track_id &&
+         (stream->subtype == FOURCC_text || stream->subtype == FOURCC_sbtl)) {
+-      /* TODO - parse chapters track and expose it as GstToc; For now just ignore it
+-         so that it doesn't look like a subtitle track */
++      /* A chapter list has the same chapters, unless it ran out of room. The
++         track must not look like a subtitle track. */
++      if (!qtdemux->toc
++          || g_list_length (gst_toc_get_entries (qtdemux->toc)) == G_MAXUINT8) {
++        GstToc *toc = qtdemux_read_chapter_track (qtdemux, stream);
++
++        if (toc) {
++          gst_clear_mini_object ((GstMiniObject **) & qtdemux->toc);
++          qtdemux->toc = toc;
++        }
++      }
+       g_ptr_array_remove_index (qtdemux->active_streams, i);
+       i--;
+       continue;
+@@ -18509,8 +18632,10 @@
+
+   /* find tags */
+   udta = qtdemux_tree_get_child_by_type (qtdemux->moov_node, FOURCC_udta);
++  gst_clear_mini_object ((GstMiniObject **) & qtdemux->toc);
+   if (udta) {
+     qtdemux_parse_udta (qtdemux, qtdemux->tag_list, udta);
++    qtdemux->toc = qtdemux_parse_chapter_list (udta);
+   } else {
+     GST_LOG_OBJECT (qtdemux, "No udta node found.");
+   }
+--- a/subprojects/gst-plugins-good/gst/isomp4/qtdemux.h
++++ b/subprojects/gst-plugins-good/gst/isomp4/qtdemux.h
+@@ -209,6 +209,7 @@
+   gboolean exposed;
+
+   gint64 chapters_track_id;
++  GstToc *toc;
+
+   QtDemuxGaplessAudioInfo gapless_audio_info;
+
+--- a/subprojects/gst-plugins-good/gst/isomp4/qtdemux_types.c
++++ b/subprojects/gst-plugins-good/gst/isomp4/qtdemux_types.c
+@@ -220,6 +220,7 @@
+   {FOURCC_vvcC, "VVC codec configuration container", 0},
+   {FOURCC_tfdt, "Track fragment decode time", 0, qtdemux_dump_tfdt},
+   {FOURCC_chap, "Chapter Reference"},
++  {FOURCC_chpl, "Chapter List"},
+   {FOURCC_btrt, "Bitrate information", 0},
+   {FOURCC_frma, "Audio codec format", 0},
+   {FOURCC_name, "name", 0},

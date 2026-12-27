@@ -1,0 +1,27 @@
+--- a/subprojects/gst-plugins-base/gst/playback/gststreamsynchronizer.c
++++ b/subprojects/gst-plugins-base/gst/playback/gststreamsynchronizer.c
+@@ -480,8 +480,21 @@
+       }
+
+-      event =
+-          gst_event_new_gap (stream->segment.position, stream->gap_duration);
++      /* An ended stream can follow another stream beyond its own stop.
++       * The untimed GAP used for preroll must still intersect the segment,
++       * or the sink will discard it and never finish pausing. For an empty
++       * segment gst_segment_clip accepts only its single boundary point. */
++      GstClockTime position = stream->segment.position;
++      const GstSegment *segment = &stream->segment;
++
++      if (stream->is_eos && !GST_CLOCK_TIME_IS_VALID (stream->gap_duration)
++          && segment->format == GST_FORMAT_TIME && segment->rate > 0.0
++          && GST_CLOCK_TIME_IS_VALID (segment->stop)
++          && position >= segment->stop && segment->start <= segment->stop)
++        position = segment->start == segment->stop ?
++            segment->start : segment->stop - 1;
++
++      event = gst_event_new_gap (position, stream->gap_duration);
+       GST_DEBUG_OBJECT (pad,
+           "Send GAP event, position: %" GST_TIME_FORMAT " duration: %"
+-          GST_TIME_FORMAT, GST_TIME_ARGS (stream->segment.position),
++          GST_TIME_FORMAT, GST_TIME_ARGS (position),
+           GST_TIME_ARGS (stream->gap_duration));

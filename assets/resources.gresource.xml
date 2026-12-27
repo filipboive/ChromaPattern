@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/filipboive/ChromaPattern">
+    <file>style.css</file>
+    <file alias="icons/scalable/apps/io.github.filipboive.ChromaPattern.svg">io.github.filipboive.ChromaPattern.svg</file>
+    <file alias="icons/scalable/actions/skip-forward-5.svg">skip-forward-5.svg</file>
+    <file alias="icons/scalable/actions/skip-backwards-5.svg">skip-backwards-5.svg</file>
+    <file alias="icons/scalable/actions/arrow-circular-top-right.svg">arrow-circular-top-right.svg</file>
+    <file alias="icons/scalable/actions/settings.svg">settings.svg</file>
+  </gresource>
+</gresources>

@@ -1,0 +1,10 @@
+--- a/subprojects/gst-plugins-good/gst/audiofx/gstscaletempo.c
++++ b/subprojects/gst-plugins-good/gst/audiofx/gstscaletempo.c
+@@ -868,4 +868,7 @@ gst_scaletempo_stop (GstBaseTransform * trans)
+   g_free (scaletempo->buf_queue);
+   scaletempo->buf_queue = NULL;
++  /* No queued input or pending slide survives a change of stream. */
++  scaletempo->bytes_queued = 0;
++  scaletempo->bytes_to_slide = 0;
+   g_free (scaletempo->buf_overlap);
+   scaletempo->buf_overlap = NULL;

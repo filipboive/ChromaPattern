@@ -1,0 +1,101 @@
+--- a/subprojects/gst-plugins-base/gst/playback/gstdecodebin3.c
++++ b/subprojects/gst-plugins-base/gst/playback/gstdecodebin3.c
+@@ -296,6 +296,10 @@
+   /* Upstream handles stream selection */
+   gboolean upstream_handles_selection;
+
++  /* TRUE while going from PAUSED to READY. No new slot can be created then.
++   * Protected by the SELECTION_LOCK */
++  gboolean stopping;
++
+   /* Factories */
+   GMutex factories_lock;
+   guint32 factories_cookie;
+@@ -3557,6 +3561,14 @@
+   GstIterator *it = NULL;
+   GValue item = { 0, };
+
++  /* Requesting a pad takes the state lock of multiqueue. While multiqueue is
++   * stopping it holds that lock and waits for its streaming threads, which can
++   * be waiting for the SELECTION_LOCK we have */
++  if (dbin->stopping) {
++    GST_DEBUG_OBJECT (dbin, "Stopping, not creating a new slot");
++    return NULL;
++  }
++
+   GST_DEBUG_OBJECT (dbin, "Creating new slot for type %s",
+       gst_stream_type_get_name (type));
+   slot = g_new0 (MultiQueueSlot, 1);
+@@ -3701,6 +3713,9 @@
+   MultiQueueSlot *slot =
+       gst_decodebin_get_slot_for_input_stream_locked (dbin, input_stream);
+
++  if (!slot && dbin->stopping)
++    return;
++
+   if (!slot) {
+     GST_ERROR_OBJECT (dbin,
+         "Fatal, could not get a multiqueue slot for input stream");
+@@ -4681,6 +4696,13 @@
+
+   /* Upwards */
+   switch (transition) {
++    case GST_STATE_CHANGE_READY_TO_PAUSED:
++    case GST_STATE_CHANGE_PAUSED_TO_READY:
++      /* This also waits for a slot being created right now */
++      SELECTION_LOCK (dbin);
++      dbin->stopping = transition == GST_STATE_CHANGE_PAUSED_TO_READY;
++      SELECTION_UNLOCK (dbin);
++      break;
+     default:
+       break;
+   }
+--- a/subprojects/gst-plugins-base/gst/playback/gstplaysink.c
++++ b/subprojects/gst-plugins-base/gst/playback/gstplaysink.c
+@@ -195,6 +195,8 @@
+   gboolean async_pending;
+   gboolean need_async_start;
+   gboolean reconfigure_pending;
++  /* TRUE from PAUSED->READY until the next READY->PAUSED */
++  gboolean stopping;
+
+   GstPlayFlags flags;
+
+@@ -4400,6 +4402,11 @@
+   if (playsink->reconfigure_pending == FALSE)
+     return FALSE;
+
++  /* The streamsynchronizer might already have been reset, and would give the
++   * next pad the name of one that is still there */
++  if (playsink->stopping)
++    return FALSE;
++
+   if (playsink->video_pad && !playsink->video_pad_blocked
+       && PENDING_VIDEO_BLOCK (playsink))
+     return FALSE;
+@@ -4983,6 +4990,14 @@
+       do_async_start (playsink);
+       ret = GST_STATE_CHANGE_ASYNC;
+
++      GST_PLAY_SINK_LOCK (playsink);
++      playsink->stopping = FALSE;
++      /* a pad could have been blocked for a reconfiguration while stopping */
++      video_set_blocked (playsink, FALSE);
++      audio_set_blocked (playsink, FALSE);
++      text_set_blocked (playsink, FALSE);
++      GST_PLAY_SINK_UNLOCK (playsink);
++
+       /* block all pads here */
+       if (!gst_play_sink_reconfigure (playsink)) {
+         ret = GST_STATE_CHANGE_FAILURE;
+@@ -4990,8 +5005,9 @@
+       }
+       break;
+     case GST_STATE_CHANGE_PAUSED_TO_READY:
+-      /* unblock all pads here */
++      /* unblock all pads here, after waiting for a running reconfiguration */
+       GST_PLAY_SINK_LOCK (playsink);
++      playsink->stopping = TRUE;
+       video_set_blocked (playsink, FALSE);
+       audio_set_blocked (playsink, FALSE);
+       text_set_blocked (playsink, FALSE);

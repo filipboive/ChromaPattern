@@ -1,0 +1,45 @@
+--- a/subprojects/gst-plugins-bad/sys/va/gstvah265dec.c
++++ b/subprojects/gst-plugins-bad/sys/va/gstvah265dec.c
+@@ -847,23 +847,18 @@
+   GstVaBaseDec *base = GST_VA_BASE_DEC (decoder);
+   GstVaH265Dec *self = GST_VA_H265_DEC (decoder);
+   GstVaDecodePicture *pic;
+-  GstBuffer *output_buffer;
+-  GstVideoDecoder *vdec = GST_VIDEO_DECODER (decoder);
+-  GstFlowReturn ret = GST_FLOW_ERROR;
+-
+-  if (base->need_negotiation) {
+-    if (!gst_video_decoder_negotiate (vdec)) {
+-      GST_ERROR_OBJECT (self, "Failed to negotiate with downstream");
+-      return GST_FLOW_NOT_NEGOTIATED;
+-    }
+-  }
+-
+-  output_buffer = gst_video_decoder_allocate_output_buffer (vdec);
+-  if (!output_buffer)
++  GstFlowReturn ret;
++
++  /* A transient downstream reconfiguration can fail the ALLOCATION query.
++   * Like the other VA decoders, let GstVideoDecoder reuse its previous
++   * pool when compatible. A fallback system buffer has no VA surface. */
++  ret = gst_va_base_dec_prepare_output_frame (base, frame);
++  if (ret != GST_FLOW_OK)
+     goto error;
+
+-  pic = gst_va_decode_picture_new (base->decoder, output_buffer);
+-  gst_buffer_unref (output_buffer);
++  /* Keep the picture as sole owner until output_picture assigns the frame. */
++  pic = gst_va_decode_picture_new (base->decoder, frame->output_buffer);
++  gst_clear_buffer (&frame->output_buffer);
+
+   gst_h265_picture_set_user_data (picture, pic,
+       (GDestroyNotify) gst_va_decode_picture_free);
+@@ -876,7 +871,7 @@
+ error:
+   {
+     GST_WARNING_OBJECT (self,
+-        "Failed to allocated output buffer, return %s",
++        "Failed to allocate output buffer, returning %s",
+         gst_flow_get_name (ret));
+     return ret;
+   }

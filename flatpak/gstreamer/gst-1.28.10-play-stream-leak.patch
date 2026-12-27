@@ -1,0 +1,11 @@
+--- a/subprojects/gst-plugins-bad/gst-libs/gst/play/gstplay.c
++++ b/subprojects/gst-plugins-bad/gst-libs/gst/play/gstplay.c
+@@ -1950,6 +1950,8 @@
+             stream_id);
+       }
+     }
++
++    gst_object_unref (stream);
+   }
+ 
+   if (!found_audio && self->audio_enabled) {
