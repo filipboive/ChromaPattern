@@ -130,9 +130,8 @@ impl SubtitleName {
         Some(language)
     }
 
-    /// True when every bracketed word of the subtitle is also a word of the video's
-    /// name. "The Show (US).srt" therefore does not match "The Show.mkv", and
-    /// "The Show (US).mkv" still claims it.
+    /// Every bracketed subtitle word must occur in the video name.
+    /// For example, `Show (US).srt` matches `Show (US).mkv` but excludes `Show.mkv`.
     fn brackets_within_video(&self, video: &str) -> bool {
         self.normalized_stem
             .split(' ')
@@ -212,8 +211,8 @@ fn subtitle_tags(stem: &str) -> (String, Option<String>, SubtitleVariant) {
         match &tags[keep - 1] {
             TagWord::Variant(kind) => variant = kind.clone(),
             TagWord::Language(code) => {
-                // A trailing tag takes priority over short title words
-                // such as "Is" in "Winter Is Coming.en".
+                // Prefer a trailing language tag over two-letter words
+                // within the title.
                 language.get_or_insert_with(|| code.clone());
             }
             TagWord::Region => {}
@@ -374,26 +373,20 @@ pub(super) fn is_sdh(token: &str) -> bool {
     )
 }
 
-/// A language word: any two-letter token (as on the base, which also accepted
-/// "bp", "us" and "gb"), "und", or a name that canonical_language maps.
-/// Some two-letter tokens are also title words or country-like words:
-/// "Call It One.srt" reads "it", and "The Show UK.srt" reads
-/// "uk". Those names still match their title. This is a known limitation.
+/// Recognize two-letter tokens, `und` and names mapped by `canonical_language`.
+/// This also accepts title words and region codes such as `it` and `uk`.
+/// A language match does not exclude an exact title match.
 fn is_language(token: &str) -> bool {
     canonical_language(token) != token
         || token == "und"
         || (token.len() == 2 && token.bytes().all(|byte| byte.is_ascii_alphabetic()))
 }
 
-/// A region or script after a language token. It is consumed and never sets
-/// the language: a two-letter region (en-US, pt-BR), a three-digit region
-/// (es-419), or a four-letter script from a short list (zh-Hans, zh-Hant). A
-/// list is used for scripts so that release tags such as hdtv do not match.
-/// A three-digit token after a language is always consumed, so Movie.en.264.srt
-/// matches Movie.mkv. This is a known limitation.
-/// Scripts that are not on the list, such as hang, hira, kana and thai, are a
-/// known limitation: Movie.ko-Hang.srt is not matched by name. On the SxxEyy path
-/// its language still reads ko.
+/// Consume a region or script after a language without changing the language.
+/// Two letters or three digits identify a region, so `Movie.en.264.srt` matches
+/// `Movie.mkv`. Restrict four-letter scripts to keep release tags like HDTV
+/// out of the match. An unlisted script such as Hang prevents a name match
+/// for `Movie.ko-Hang.srt`, but episode matching still recognizes `ko`.
 fn is_region_or_script(word: &str) -> bool {
     match word.len() {
         2 => word.bytes().all(|byte| byte.is_ascii_alphabetic()),

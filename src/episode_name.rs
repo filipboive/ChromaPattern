@@ -1,6 +1,5 @@
-//! What a video or subtitle filename says about its show, season and episode.
-//! One reading feeds grouping and labels. A shared show key also depends on
-//! the location of the video, even when it is the only file we can see.
+//! Filename parsing for episode grouping and display.
+//! The shared show key also uses the video location, even for a single file.
 use crate::media_identity::{get_file_location, identity_checksum};
 use gio::prelude::*;
 

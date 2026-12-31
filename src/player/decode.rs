@@ -545,7 +545,7 @@ fn guard_seek_start(pad: &gst::Pad, input: Input, purpose: VideoPipeline, policy
             return gst::PadProbeReturn::Ok;
         }
         // Only playback has an audio queue that could stall preroll.
-        // Never send an event into a pad under our lock.
+        // Release the lock before sending events into a pad.
         let gap = match purpose {
             VideoPipeline::Playback => video_gap(buffer, &mut state),
             VideoPipeline::Thumbnail => None,

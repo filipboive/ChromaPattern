@@ -81,7 +81,7 @@ pub(super) fn from_media_info(info: &gst_play::PlayMediaInfo) -> Option<String> 
     usable(tags.get::<gst::tags::TitleSortname>()?.get())
 }
 
-/// The part of a title that Showtime uses, unless that part is blank.
+/// Return the length-limited title if it contains non-whitespace text.
 fn usable(title: &str) -> Option<String> {
     let title = limit_title(title);
     (!title.trim().is_empty()).then(|| title.to_owned())

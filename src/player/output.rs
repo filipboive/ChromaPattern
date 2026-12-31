@@ -22,8 +22,8 @@ pub fn prepare_first_window(file: Option<&gio::File>) {
         if !file.is_some_and(likely_va_video) {
             return;
         }
-        // The cached factory tells us whether VA is preferred here. Loading
-        // the plugin creates no decoder and leaves selection to GstPlay.
+        // The cached factory rank indicates whether VA is preferred.
+        // Loading the plugin leaves decoder selection to GstPlay.
         let Some(factory) = gst::ElementFactory::find("vah264dec")
             .filter(|factory| factory.rank() >= gst::Rank::PRIMARY)
         else {

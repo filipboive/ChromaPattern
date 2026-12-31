@@ -467,8 +467,8 @@ impl Player {
         self.playback().command(Command::Play);
     }
 
-    // The stepper stays borrowed while the closures read the last sample and
-    // the media info. Reading them calls no handler of ours.
+    // The stepper stays borrowed while the closures read the last sample
+    // and media info. Neither read invokes a player callback.
     fn step_recovery(&self) -> Option<StepRecovery> {
         self.0.stepper.borrow().pending_recovery(
             || frame_position(&self.0.sink),
@@ -916,9 +916,8 @@ impl Player {
             .expect("could not watch GstPlay message bus");
         *self.0.play_bus_watch.borrow_mut() = Some(play_watch);
 
-        // GstPlay owns a watch on its pipeline bus on a private context. Add a
-        // signal handler to that watch, then hand the messages we need
-        // to a lightweight queue consumed on GTK's thread.
+        // GstPlay watches its pipeline bus on a private context. Forward selected
+        // messages from that watch to a queue on the GTK thread.
         let sender = self.0.pipeline_sender.clone();
         let epoch = self.0.playback.epoch();
         let pipeline = self.0.pipeline.clone();

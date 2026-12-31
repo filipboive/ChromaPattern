@@ -16,21 +16,14 @@ use std::{
 /// disk to start, then continue without the file.
 const READ_LIMIT: Duration = Duration::from_secs(5);
 
-/// Whether this process can open a local external subtitle, and whether it can
-/// hold a cue. The open can block on a FUSE, document-portal or network mount,
-/// so this must run on a worker thread. Remote URIs are not probed and count as
-/// readable. The URI is opened as given, so no permission beyond the one the app
-/// already holds is needed.
+/// Check that a local sidecar is readable before handing it to GstPlay.
+/// Run on a worker thread because opening a file on a remote mount can block.
+/// Non-native URIs bypass this check. If the size is unavailable, opening the
+/// file for reading is sufficient.
 ///
-/// A local file is rejected when it cannot be read, or when its size is 0. An
-/// empty file contains no cues, and an empty sidecar reaches the GstPlay teardown
-/// defect. When the size cannot be queried, the file is judged by the
-/// read alone.
-///
-/// Residual race: the file can disappear between this check and
-/// GStreamer opening it. The retry fallback still handles that case, but it
-/// inherits the GstPlay teardown defect. A non-empty file that does not parse is
-/// not detected here.
+/// Empty files cannot contain cues and can block GstPlay during teardown.
+/// This check does not validate subtitle syntax. If the file disappears before
+/// GStreamer opens it, playback can still block while retrying without it.
 pub fn external_subtitle_readable(uri: &str) -> bool {
     debug_assert!(
         !glib::MainContext::default().is_owner(),

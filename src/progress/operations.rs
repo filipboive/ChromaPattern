@@ -1,10 +1,6 @@
-//! Edits that depend on the disk or on another process. Each reads from top to
-//! bottom, but where it used to wait it now lets the window go on. `settle`
-//! continues it whenever a write has finished.
-//!
-//! They run one at a time, in the order in which the user asked for them, for
-//! all windows. All the waiting of one of them has a single limit. What it still
-//! holds by then is released when it is dropped, so that no path can forget it.
+//! Disk-backed edits run in request order across all windows.
+//! A pending write yields control to the window until `settle` resumes the edit.
+//! Each edit has one deadline for all waits and releases its resources on drop.
 use super::{Answer, Edit, Failure, Progress, Shared, State, expired};
 use crate::{
     series::{PreferenceEdit, Series, SettingsLock},
@@ -93,7 +89,7 @@ impl Task {
         loop {
             let checked = self.wait(|state| match ready(state) {
                 Ok(true) => Some(Ok(())),
-                // Another process need not wait for our saves as well.
+                // Release the lock so other processes can proceed during pending saves.
                 Ok(false) => {
                     drop(lock.take());
                     None

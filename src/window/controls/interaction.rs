@@ -323,8 +323,8 @@ impl Interaction {
         }
     }
 
-    /// GTK can dismiss the popup itself. Its notification counts only for
-    /// a popup we actually asked it to show, and needs no second popdown.
+    /// Handle GTK dismissal only for a requested popup. The popup
+    /// is already closed, so it needs no further popdown.
     pub fn popup_closed(&mut self, now: Instant) {
         if self.presented.popup {
             self.presented.popup = false;

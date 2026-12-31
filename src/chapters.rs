@@ -32,9 +32,9 @@ pub struct Chapter {
     pub kind: ChapterKind,
 }
 
-/// The part of an embedded title that Showtime uses. Every title goes through
-/// this when it is read from the file. Limiting it again changes nothing, so
-/// a title that was saved in full can be compared with one from the file.
+/// Limit embedded titles to a common prefix for storage and comparison.
+/// Applying the limit twice preserves the same prefix, so a full saved title
+/// can be compared with a truncated track title.
 pub fn limit_title(title: &str) -> &str {
     title
         .char_indices()

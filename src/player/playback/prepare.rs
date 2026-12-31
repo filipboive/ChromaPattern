@@ -27,8 +27,8 @@ impl Playback {
         let position = load.initial_target(|| duration);
         let rate = self.desired_rate.get();
         let needed = match load.phase()? {
-            // Even at zero, a switch has to land before we reveal it. A
-            // late text branch has until this landing to confirm selection.
+            // A hidden input needs an initial seek even at zero. The text
+            // branch has until seek completion to confirm selection.
             LoadPhase::Preroll => {
                 !position.is_zero()
                     || load.hides_input()

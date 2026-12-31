@@ -77,8 +77,8 @@ impl Mpris {
             let desktop = desktop.clone();
             move |event| desktop.window_event(event)
         });
-        // Name loss on bus disconnect supplies a null connection. Only
-        // bus_own_name accepts that in this version of the GIO bindings.
+        // The name-lost callback can receive a null connection on disconnect.
+        // `bus_own_name` accepts that case.
         let owner = gio::bus_own_name(
             gio::BusType::Session,
             &format!("{ROOT_IFACE}.{APP_ID}"),
@@ -153,8 +153,8 @@ impl Mpris {
         Ok(())
     }
 
-    /// The last close can end the main loop before our idle runs. Drain
-    /// pending properties with NoTrack before releasing the name.
+    /// The main loop can exit before the idle callback runs. Flush pending
+    /// properties with NoTrack before releasing the bus name.
     pub(crate) fn finish(self) {
         self.desktop.updates.borrow_mut().request(Refresh::Window);
         self.desktop.publish(PlayerView::capture(None));

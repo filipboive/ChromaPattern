@@ -133,8 +133,7 @@ fn main() -> glib::ExitCode {
     status
 }
 
-// GLib dispatches these through GTK's main context. The Rust glib crate
-// no longer includes the Unix signal bindings.
+// GLib dispatches Unix signals through GTK's main context.
 fn handle_termination_signals() {
     unsafe extern "C" {
         fn g_unix_signal_add(

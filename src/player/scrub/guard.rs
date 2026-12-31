@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Keep a sparse keyframe from being painted before we can inspect the
-//! seek completion. The probe applies only to this preview's segment.
+//! Hold the preview keyframe until the seek result is available.
+//! The probe applies only to this preview's segment.
 
 use gstreamer::{self as gst, ClockTime, prelude::*};
 use std::sync::{

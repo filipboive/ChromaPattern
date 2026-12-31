@@ -396,8 +396,8 @@ impl Driver<'_> {
             return Some(held.position);
         }
         let inner = &self.player.0;
-        // Borrowed while GstPlay asks the pipeline for its position. That query
-        // calls no handler of ours, and a shared borrow only bars changes.
+        // A shared borrow prevents changes during the pipeline position query.
+        // GstPlay invokes no player callbacks during that query.
         let stepper = inner.stepper.borrow();
         if stepper.holds_position() {
             stepper.stable_position().or_else(|| inner.play.position())

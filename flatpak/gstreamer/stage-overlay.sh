@@ -36,8 +36,8 @@ done
   done
 )
 apply_patch() {
-  # Treat each archive as a standalone tree. Git can skip archive-relative
-  # patch paths if it discovers the enclosing Showtime checkout.
+  # Keep Git inside the extracted source tree. An enclosing repository
+  # can cause git apply to skip archive-relative paths.
   GIT_CEILING_DIRECTORIES="$sources" git -C "$sources/$1-$version" apply --verbose -p3 "$here/$2"
 }
 apply_patch gstreamer gst-1.28.10-basesink-step.patch

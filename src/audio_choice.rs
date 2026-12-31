@@ -1,8 +1,6 @@
-//! Which audio track the user picked for a film or a series, and how to find it
-//! again when the film is opened another time or in another episode.
-//!
-//! The choices have a file of their own. Older versions leave it alone, and
-//! neither its damage nor its edits can reach the subtitle settings.
+//! Audio track preferences for individual videos and series.
+//! Audio and subtitle settings use separate files so a failed audio edit
+//! cannot affect subtitle preferences.
 use crate::{
     player::AudioTrack,
     state_file::{
@@ -36,7 +34,7 @@ pub(crate) struct AudioChoice {
     /// so a choice for a series does not have it.
     #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<String>,
-    /// Details from a newer version.
+    /// Unrecognized fields preserved across edits.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
 }

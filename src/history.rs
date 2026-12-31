@@ -1,4 +1,4 @@
-//! Ordered, atomic, Python-format-compatible per-episode playback history.
+//! Per-episode playback history with atomic saves in recency order.
 use crate::state_file::{
     PendingWrite, app_data_dir, atomic_write, lock_state_file, move_aside,
     read_json_object_if_present, read_json_object_or_missing, repair_if, unix_seconds,
@@ -410,8 +410,7 @@ impl History {
         }
     }
     fn load_path(path: &Path) -> Self {
-        // Deserialize in map visitation order so the newest saved episode remains
-        // the last entry, matching the Python history behavior.
+        // Preserve JSON member order so the most recently saved episode stays last.
         match read_json_object_if_present::<OrderedHistory>(path) {
             Ok(Some(history)) => Self::with_items(history.into_records(), LoadStatus::Ok),
             Ok(None) => Self::default(),
@@ -671,11 +670,10 @@ fn forget_missing<T>(activity: &mut Activity, items: &[(String, T)]) {
     activity.retain(|key, _| known.contains(key));
 }
 
-/// One entry of the file. An edit writes back every entry that it does not
-/// replace as it was, whether or not this version can read all of it.
+/// Keep each unmodified entry in its original JSON form, including unknown fields.
 #[derive(Clone, Debug)]
 struct Entry {
-    /// None if this version cannot read it. Readers then see no position.
+    /// An unrecognized entry supplies no playback position.
     saved: Option<PlaybackPosition>,
     /// Its text in the file. None for a new record.
     raw: Option<Box<RawValue>>,
@@ -708,7 +706,7 @@ impl Serialize for Entry {
     }
 }
 
-/// The first versions wrote a bare number.
+/// Accept either a bare position in nanoseconds or an object with playback details.
 fn read_position(raw: &RawValue) -> Option<PlaybackPosition> {
     let value: serde_json::Value = serde_json::from_str(raw.get()).ok()?;
     let number = |value: &serde_json::Value| value.as_u64().filter(|n| *n < u64::MAX);

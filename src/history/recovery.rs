@@ -36,7 +36,7 @@ struct Snapshot<T> {
     // Keep subsequently appended disk entries newer than this snapshot.
     #[serde(default)]
     tail: Option<(String, PlaybackPosition)>,
-    // 1.2.0 and older ignore these.
+    // A snapshot without completion records restores positions only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     completions: Vec<Completion>,
 }

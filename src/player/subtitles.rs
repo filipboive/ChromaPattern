@@ -513,11 +513,11 @@ impl Player {
         }
         self.set_subtitle_visibility(false);
         let _ = self.0.play.set_subtitle_track_id(None);
-        // GstPlay's live setter would stop and seek to the previous file's
-        // cached point. Instead use playbin's inactive input item. GstPlay
-        // clears suburi under its lock after posting URI_LOADED. Reading its
-        // URI takes that lock too, so our set cannot be overwritten. A set
-        // after Pause would go to another item and silently lose the file.
+        // Set suburi on the inactive playbin item. GstPlay's live setter can
+        // seek to the previous file's cached position. Reading the URI takes
+        // the lock that GstPlay holds while clearing suburi after URI_LOADED,
+        // so the assignment follows that reset. After Pause the assignment
+        // would apply to a different item.
         let _ = self.0.play.uri();
         self.0.pipeline.set_property("suburi", Some(uri.as_str()));
         subtitles.attached(uri, self.0.playback.attempt());

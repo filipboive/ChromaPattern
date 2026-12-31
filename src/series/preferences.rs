@@ -54,13 +54,11 @@ pub(super) struct Preferences {
     /// The same for folders where the user declined it.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub declined: HashMap<String, String>,
-    /// Folders in `copied` whose positions may not have arrived, as after a
-    /// crash. Only noted if a place that was just begun has to make room for
-    /// one of them. 1.2.0 and older leave it alone.
+    /// Pending position transfers for copied folders where a newly started
+    /// viewing may need to yield to the saved position after an interruption.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub copying: HashMap<String, String>,
-    /// Settings of a newer version. Every edit writes them back, so that going
-    /// back to this version for a while does not lose them.
+    /// Preserve unrecognized fields across edits.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -191,9 +189,8 @@ impl Pending {
         }
     }
 
-    /// Even while we hold the preferences lock, a history receipt can
-    /// change the answer. Project from disk once per read, as for unlocked
-    /// files. Only the confirmed settings are safe to cache.
+    /// A history receipt can change the result under the preferences lock.
+    /// Project from disk once per read and cache only confirmed settings.
     fn current(&self) -> Option<Cow<'_, Preferences>> {
         let saved = &self.locked.as_ref()?.on_disk;
         if self.changes.is_empty() {
@@ -639,7 +636,7 @@ fn salvage(mut raw: serde_json::Value) -> Preferences {
         copied: valid_entries(&take("copied")),
         declined: valid_entries(&take("declined")),
         copying: valid_entries(&take("copying")),
-        // Last, when only what this version does not know is left.
+        // Collect the remaining fields after taking all recognized settings.
         unknown: raw.as_object().cloned().unwrap_or_default(),
     }
 }
@@ -664,8 +661,8 @@ pub(super) fn try_edit_preferences(
     path: &Path,
     update: impl FnOnce(&mut Preferences, &MarkEdits, &mut Patch) -> io::Result<Marking>,
 ) -> io::Result<PreferenceEdit> {
-    // If our own writer is reading the file, use the same path as for
-    // another process. Retrying here would sleep on the GTK thread.
+    // A local writer can also hold the file lock. Use the same path as
+    // for another process to avoid waiting on the GTK thread.
     let files = lock_for_edit(path, Duration::ZERO).map_err(|error| match error.kind() {
         io::ErrorKind::TimedOut => io::ErrorKind::WouldBlock.into(),
         _ => error,

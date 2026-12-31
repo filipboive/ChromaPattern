@@ -116,7 +116,7 @@ impl Readings {
                 return Self::Shared(parts);
             }
         }
-        // The bracket in "Ocean's 11 [2001]" is evidence against an episode.
+        // A bracketed year after a number suggests a film title.
         if tags.split(']').next().is_some_and(is_bare_year) {
             return Self::Shared(None);
         }

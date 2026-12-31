@@ -1,8 +1,7 @@
 //! Per-series subtitle review dialog.
 //!
-//! This is deliberately a review surface rather than a player prompt: choices
-//! remain drafts until Save succeeds, and discovery never chooses an ambiguous
-//! match for the user.
+//! Choices remain drafts until Save succeeds. Ambiguous matches require
+//! an explicit selection.
 
 use std::{
     cell::{Cell, RefCell},

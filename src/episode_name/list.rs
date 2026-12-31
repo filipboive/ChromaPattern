@@ -66,8 +66,8 @@ impl Entry {
     }
 }
 
-/// An automatic group can drop unrelated siblings. All the names of a
-/// selected folder must survive, including ones we cannot number.
+/// Automatic groups can omit unrelated files. Explicit folder selection
+/// includes every file, even those without a recognizable episode number.
 pub(crate) fn arrange_episodes(
     folder: &gio::File,
     names: Vec<(PathBuf, String)>,

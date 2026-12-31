@@ -13,7 +13,7 @@ use std::{
     sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
 
-// Also in the reports of versions that were called Showtime.
+// The on-disk signature identifies the report format across app names.
 const HEADER: &str = "Showtime crash report v1\n";
 const LIMIT: usize = 16384;
 static FD: AtomicI32 = AtomicI32::new(-1);

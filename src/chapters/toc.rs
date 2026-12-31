@@ -2,8 +2,8 @@
 use super::{MAX_TOC_DEPTH, MAX_TOC_ENTRIES};
 use gstreamer as gst;
 
-// The safe list getters collect *all* siblings before we can enforce the
-// budget. Keep the native list borrowed from the TOC throughout this walk.
+// Borrow the native list so traversal can stop at the entry limit.
+// The safe list getters collect every sibling up front.
 #[derive(Clone, Copy)]
 struct Siblings<'a>(Option<&'a gst::glib::ffi::GList>);
 

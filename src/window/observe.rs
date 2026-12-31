@@ -1,6 +1,6 @@
-//! Observe the windows in the registry. GTK can change focus before a
-//! controller exists and can remove a root while the controller is still
-//! alive. Neither notification tells us which players are available.
+//! Use the window registry to determine player availability.
+//! GTK can change focus before controller creation or remove a root
+//! while its controller is still alive.
 
 use std::{
     cell::RefCell,

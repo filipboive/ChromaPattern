@@ -230,8 +230,8 @@ impl Driver<'_> {
                     }
                 }
             };
-            // An intervening URI change may already have stopped the old
-            // stream before we subscribed. An idle GstPlay owes no reply.
+            // A URI change can stop the stream before subscription.
+            // An idle GstPlay sends no further reply.
             let _ = glib::future_with_timeout(Duration::from_secs(1), settled).await;
             drop(watch);
             player.0.play_bus.set_flushing(true);

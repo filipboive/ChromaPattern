@@ -334,7 +334,7 @@ fn adjust(clip: &mut Option<Clip>, source: &Source, event: &mut gst::Event) {
     }
 }
 
-// Only normal forward seeks and our snap-before previews are eligible.
+// Only normal forward seeks and snap-before previews are eligible.
 // GstPlay adds TRICKMODE at non-unit rates. It does not request keyframes
 // only. Reverse steps and bounded segments have separate semantics.
 fn destination(seek: &gst::event::Seek) -> Option<ClockTime> {

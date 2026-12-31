@@ -192,8 +192,8 @@ impl Desktop {
     }
 
     fn refresh_fullscreen(&self) {
-        // Report actual fullscreen. The player's Restore action also covers
-        // maximized windows. Keep these separate.
+        // MPRIS reports fullscreen only. The window's Restore action also
+        // applies to maximized windows.
         let fullscreen = self
             .app
             .active_window()

@@ -192,7 +192,7 @@ impl SubtitleMode {
         let Some(TrackHint::Embedded { title, duplicate }) = track else {
             return None;
         };
-        // Older versions saved a long title in full.
+        // Compare saved and embedded titles at the same length limit.
         let title = title.as_deref().map(limit_title);
         matching.retain(|candidate| candidate.title.as_deref() == title);
         if let [only] = matching.as_slice() {

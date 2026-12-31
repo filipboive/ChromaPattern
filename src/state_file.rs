@@ -561,8 +561,8 @@ pub(crate) fn lock_with_timeout(path: &Path, timeout: Duration) -> io::Result<fs
     }
 }
 
-/// A crash can leave an unfinished atomic write. Only sweep our own naming
-/// pattern in the app directory, leaving recent writes by other instances alone.
+/// A crash can leave unfinished atomic writes. Limit cleanup to matching
+/// names in the app directory and skip recent writes by other instances.
 pub(crate) fn discard_old_temporary_files(dir: &Path) {
     let Ok(files) = fs::read_dir(dir) else { return };
     for file in files.flatten() {

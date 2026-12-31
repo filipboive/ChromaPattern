@@ -263,8 +263,8 @@ async fn find_former(series: Arc<Series>, history: History) -> Option<Former> {
 /// takes milliseconds unless the disk is busy or asleep.
 const OPEN_LIMIT: Duration = Duration::from_secs(1);
 
-/// Why Showtime asks. The folder may have been moved, renamed or replaced, or
-/// be on a disk that isn't connected. Nothing tells which, so don't name one.
+/// Describe the saved progress without assuming why the folder is unavailable.
+/// A move, rename, replacement or disconnected drive can look the same.
 fn former_summary(former: &Former) -> String {
     let what = match former.watched {
         0 => "started the series".to_owned(),
@@ -1169,8 +1169,8 @@ impl Window {
         if !found.disabled
             && let Some(clear) = self.0.progress.pending_clear(&key)
         {
-            // A range can still fail. Leave playback alone until we know
-            // whether the episode starts over or keeps its old place.
+            // A failed range edit can change the starting position. Wait
+            // for the result before deciding whether to resume or restart.
             let weak = Rc::downgrade(&self.0);
             let request = self.0.session.defer_open();
             let changes = self.0.session.watch_folders();
@@ -2367,7 +2367,7 @@ impl Window {
             }
             PlayerEvent::RateChanged(rate) => self.0.ui.actions.rate_changed(*rate),
             PlayerEvent::FrameStepUnavailable => {
-                // A key queued during a seek can fail after we showed its arrow.
+                // A queued frame step can fail after its arrow appears.
                 self.0.ui.controls.step_unavailable();
                 let notices = &self.0.ui.notices;
                 notices.show_note("No video frame at this position", Duration::from_secs(2));
@@ -3346,7 +3346,7 @@ fn update_subtitle_font(player: &Player) {
         player.set_subtitle_font_desc(Some(&font_name));
         return;
     };
-    // Match GTK's user font scaling used by the original Showtime UI.
+    // Scale subtitle text using GTK's font size and display resolution.
     let scaled_size = (size * ((dpi as f64 / 1024.0) / 72.0)).round();
     let scaled = format!("{prefix} {scaled_size:.0}");
     player.set_subtitle_font_desc(Some(&scaled));

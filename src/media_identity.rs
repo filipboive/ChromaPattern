@@ -19,8 +19,7 @@ pub(crate) fn file_key_and_path(uri: &str) -> (String, Option<PathBuf>) {
     key_and_path(uri, std::env::var_os("FLATPAK_ID").is_some())
 }
 
-/// `file_hash_identifier` with the Flatpak branch chosen by the caller, so both
-/// branches can be tested without changing the process environment.
+/// Compute the file key using the specified Flatpak mode.
 fn file_hash_identifier_with(uri: &str, flatpak: bool) -> String {
     key_and_path(uri, flatpak).0
 }
@@ -208,7 +207,7 @@ fn get_file_location_under(file: &gio::File, roots: &[String]) -> gio::File {
     file.clone()
 }
 
-/// GIO's escaping of an attribute. Existing keys were made from it.
+/// File keys use GIO's escaped representation of the path attribute.
 fn escaped(path: &Path) -> String {
     let mut escaped = String::new();
     for &byte in path.as_os_str().as_encoded_bytes() {
@@ -356,8 +355,7 @@ pub(crate) fn episode_keys(folder: &gio::File, episodes: &[gio::File]) -> Vec<St
     episode_keys_for(folder, episodes, std::env::var_os("FLATPAK_ID").is_some())
 }
 
-/// `episode_keys` with the Flatpak flag passed in, so the host branch can be
-/// tested without changing the process environment.
+/// Compute episode keys using the specified Flatpak mode.
 fn episode_keys_for(folder: &gio::File, episodes: &[gio::File], flatpak: bool) -> Vec<String> {
     if !flatpak {
         return episodes

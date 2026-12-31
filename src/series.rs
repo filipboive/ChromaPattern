@@ -1,5 +1,4 @@
 //! Episode discovery, continuation and per-folder playback preferences.
-//! State lives separately from the Python application for coexistence.
 use crate::episode_name::{self, Candidate, EpisodeDisplay, EpisodeDisplayLabel};
 use crate::history::{Completion, History, PlaybackPosition, Receipt};
 use crate::media_identity::{episode_keys, file_hash_identifier, get_file_location};
@@ -481,7 +480,7 @@ impl Series {
                 ));
             }
             self.keep_finished(pending, prefs, chosen);
-            // Keep completions from older versions under the rule that earned them.
+            // Record completions under the current rule before changing the threshold.
             record_completions(&self.key, prefs, self.saved_positions(history));
             if let Some(seconds) = seconds {
                 prefs.endings.insert(self.key.clone(), seconds);
@@ -498,8 +497,8 @@ impl Series {
             Ok(Marking::None)
         })
     }
-    /// Keep a completion even when a replay replaces the last position. Older
-    /// versions recorded completion only in that previous position.
+    /// A previous position can be the only record of completion.
+    /// Check it before a replay replaces it.
     ///
     /// None if these positions cannot finish the episode under any rule.
     pub fn completion(
@@ -693,8 +692,8 @@ impl Series {
         history: &History,
         prefs: &Preferences,
     ) -> Option<(gio::File, u64)> {
-        // Only offer a series we've played. A sample later in the series
-        // counts as playback, but must never move us past an earlier gap.
+        // Offer continuation only for a series with playback history.
+        // Sampling a later episode must preserve the first unwatched gap.
         self.saved_positions(history).next()?;
         let index = self.watched_iter(history, prefs).position(|done| !done)?;
         let ending = prefs.endings.get(&self.key).copied();

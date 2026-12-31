@@ -294,9 +294,8 @@ impl Geometry {
             || (!self.root.is_mapped() && (self.root.is_maximized() || self.root.is_fullscreen()))
     }
 
-    /// One press must visibly restore either expanded state. Entering
-    /// fullscreen from maximized can look like a missed keypress. See
-    /// Presentation::observe for stacked states.
+    /// Restore either expanded state with one command. `Presentation::observe`
+    /// handles the intermediate maximized state when leaving fullscreen.
     pub(super) fn toggle_fullscreen(&self) {
         if self.root.is_fullscreen() {
             self.leave_fullscreen();

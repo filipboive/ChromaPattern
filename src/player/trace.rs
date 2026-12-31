@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The line that a failure or a missing answer leaves in the log. It has to
-//! explain a report that says no more than "it froze".
+//! Playback state logged when a command fails or times out.
 
 use super::{
     load::LoadPhase,

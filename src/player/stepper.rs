@@ -232,7 +232,7 @@ impl Stepper {
     ) {
         if !self.busy() || self.stable_position.is_none() {
             // Several leading pictures can be stepped through separately.
-            // Keep their times only while paused at our last confirmed step.
+            // Keep their times only while paused at the last confirmed step.
             if !self.hold_position || current != self.stable_position {
                 self.leading = None;
             }
@@ -459,13 +459,10 @@ impl Stepper {
                 Some((position, rate)) if rate < 0.0 && position == target => {
                     Some(StepPhase::ReverseStep(target))
                 }
-                // Some demuxers preroll the preceding sample for a reverse
-                // segment. Python's stepper accepts that sample directly and
-                // restores the normal segment instead of waiting for an exact
-                // target timestamp that may never arrive. A clipped sample
-                // can also have a timestamp just before the requested target
-                // while still spanning it; step back in that case so the
-                // visible frame actually moves backward.
+                // A reverse seek can preroll the preceding sample without
+                // ever reaching the exact target timestamp. Accept that
+                // sample unless it spans the target. In that case step back
+                // again to show a different frame.
                 Some((position, rate)) if rate < 0.0 && position < target => match interval_end() {
                     Some(end) if target < end => {
                         if let Some(leading) = &self.leading {

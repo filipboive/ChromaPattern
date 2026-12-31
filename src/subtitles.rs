@@ -81,7 +81,7 @@ pub struct SubtitlePreferences {
     pub overrides: HashMap<String, SubtitleOverride>,
     /// A confirmed example pair; only its strict episode token pattern is used.
     pub seed: Option<SubtitleSeed>,
-    /// Settings of a newer version. Every edit writes them back.
+    /// Preserve unrecognized settings across edits.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }

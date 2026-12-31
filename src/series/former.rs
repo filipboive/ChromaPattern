@@ -410,7 +410,7 @@ impl Series {
     }
 }
 
-/// `Dark/Season 1` rather than only `Season 1`.
+/// Include the parent folder to distinguish season folders with the same name.
 fn short_name(path: &std::path::Path) -> String {
     let parts: Vec<_> = path.iter().filter(|part| *part != "/").collect();
     let end = &parts[parts.len().saturating_sub(2)..];

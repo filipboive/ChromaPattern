@@ -28,9 +28,8 @@ impl Playback {
                 // its Stopped. Without it the window would show the old state
                 // until the watchdog gives up waiting.
                 Reply::Play => true,
-                // The pipeline owes nothing after a failure. Its streams,
-                // chapters and step replies need a video to belong to. They
-                // also wait in a queue of ours, so they carry a generation.
+                // Failure invalidates stream, chapter and step replies for this video.
+                // The generation identifies stale messages still in the queue.
                 Reply::Pipeline { generation } => {
                     generation == self.generation.load(Ordering::SeqCst)
                         && self.media.borrow().is_some()
@@ -445,7 +444,7 @@ impl Driver<'_> {
         };
         if let Some(mut request) = replacement {
             // A blocked graph cannot rewind. Rebuild only if the command
-            // for which we took this snapshot still owns the transport.
+            // that triggered this snapshot still owns the transport.
             if self.playback.revision() == revision {
                 request.resume_at = Some(gst::ClockTime::ZERO);
                 request.intent = intent;

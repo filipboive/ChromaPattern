@@ -224,7 +224,7 @@ impl SeekBar {
     }
 
     /// A reported landing or step takes precedence over the native clock.
-    /// Movement can retire an old end position even before we have a scale.
+    /// Movement can invalidate an end position before the scale is available.
     pub(super) fn update_position(&self, reported: Option<gst::ClockTime>) {
         let Some(time) = reported.or_else(|| self.player.position()) else {
             return;

@@ -296,8 +296,8 @@ fn serve_request(
         destroy_pipeline(pipeline);
         None
     } else if abandoned {
-        // A queued seek will flush the abandoned pull. If the user cancels
-        // that seek before we take it, close the input without waiting.
+        // A queued seek flushes the abandoned pull. If that seek is
+        // cancelled before dispatch, close the input without waiting.
         Some(Instant::now())
     } else {
         // Keep completed pulls warm even for an out-of-range keyframe.
@@ -335,9 +335,9 @@ fn take_request(shared: &Shared, expires: Option<Instant>) -> Option<Request> {
 fn create_pipeline(uri: &str) -> Option<PreviewPipeline> {
     let playbin = gst::ElementFactory::make("playbin").build().ok()?;
     let recovery = protect_video_decoders(&playbin, VideoPipeline::Thumbnail);
-    // Keep conversion and scaling in one element. playbin wraps custom video
-    // sinks with its own converter/scaler; separate elements here made it
-    // negotiate another upstream scale and pass invalid padding into our sink.
+    // Keep conversion and scaling in one element. With separate elements,
+    // playbin's converter can negotiate a second upstream scale and pass
+    // invalid padding to the sink.
     let (bin, sink) = create_video_sink()?;
 
     let fakesink = gst::ElementFactory::make("fakesink").build().ok()?;

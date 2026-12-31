@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! GstPlay changes speed by seeking to its cached position. Keep the reason
-//! for seeking until submission, then track only the reply we need.
+//! for seeking until submission, then track only the required reply.
 
 use super::*;
 use gst::ClockTime;

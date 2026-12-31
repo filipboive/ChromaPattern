@@ -156,9 +156,8 @@ impl Playback {
         steady(media)
     }
 
-    /// An unanswered jump is still the destination. Without one, prefer
-    /// the progress we could save, then the displayed frame. Starting from
-    /// zero is safe only if this video has never advanced.
+    /// Prefer a pending jump, then the position eligible for saving, then
+    /// the displayed frame. Zero is safe only if playback has never advanced.
     pub(super) fn recovery_position(
         &self,
         confirmed: Option<gst::ClockTime>,
