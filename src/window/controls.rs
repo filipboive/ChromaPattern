@@ -476,7 +476,7 @@ impl Controls {
             Change::Overlay(state) => {
                 self.apply_state(state);
                 let inside = self.interaction.borrow().pointer().is_some();
-                let hidden = state != OverlayState::Visible && self.root.is_active() && inside;
+                let hidden = state != OverlayState::Visible && inside;
                 self.root.set_cursor_from_name(hidden.then_some("none"));
             }
             Change::Chapters(shown) => self.seek.show_buttons(shown),

@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "showtime-rust"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "async-channel",
  "gio",
